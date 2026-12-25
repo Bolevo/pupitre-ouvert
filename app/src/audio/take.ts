@@ -14,6 +14,10 @@ export interface TakeMeta {
   at: number; // Date.now() when it was recorded or imported
   durMs: number; // real duration (ms)
   part?: string; // the followed part when it was recorded (file names)
+  /** Where its movement started when it was recorded: the `head.ms` the movement had then
+   *  (pack/types.ts: a movement whose beginning became a movement of its own). Absent: 0, the
+   *  movement was whole. See rebase. */
+  base?: number;
 }
 
 export interface Take extends TakeMeta {
@@ -31,6 +35,30 @@ export const sameRate = (a: number, b: number) => Math.abs(a - b) < 1e-3;
 
 /** Score ms just after the take's last sample. */
 export const takeEndSt = (t: Pick<TakeMeta, 'startSt' | 'durMs' | 'rate'>) => t.startSt + t.durMs * t.rate;
+
+/** A take brought to the time of its movement as it is now. `base`: the movement's `head.ms`
+ *  (0 for a whole movement). A take recorded when the movement started elsewhere (its own `base`)
+ *  is moved by the difference; where the movement has lost its beginning (the piano introduction,
+ *  now a movement of its own), what was recorded during that beginning goes to it:
+ *  -> `take`, for the movement (null: nothing of it is left there), and `head`, for the movement
+ *  that the beginning now is (null: nothing was recorded there). A piece shorter than MIN_TAKE_MS
+ *  is dropped. A take already at `base` comes back as it is. */
+export function rebase(t: Take, base: number): { take: Take | null; head: Take | null } {
+  const cut = base - (t.base ?? 0); // how much later the movement starts now
+  const at = (startSt: number, pcm: Int16Array, b: number): Take | null => {
+    const durMs = (pcm.length / t.sr) * 1000;
+    if (durMs < MIN_TAKE_MS) return null;
+    const out: Take = { v: 1, sr: t.sr, startSt, rate: t.rate, at: t.at, durMs, part: t.part, pcm };
+    if (b) out.base = b;
+    return out;
+  };
+  if (!cut) return { take: t, head: null };
+  // the first sample that belongs to the movement as it is now
+  const k = Math.max(0, Math.min(t.pcm.length, Math.ceil(((cut - t.startSt) / 1000 / t.rate) * t.sr - 1e-6)));
+  const head = cut > 0 && k > 0 ? at(t.startSt, k === t.pcm.length ? t.pcm : t.pcm.slice(0, k), t.base ?? 0) : null;
+  const rest = k === 0 ? t.pcm : t.pcm.slice(k);
+  return { take: at(t.startSt + (k / t.sr) * 1000 * t.rate - cut, rest, base), head };
+}
 
 // ---------- capture ----------
 
@@ -247,12 +275,13 @@ export interface WavTag {
   sr: number;
   at: number;
   part?: string;
+  base?: number; // see TakeMeta
 }
 
 /** 16-bit mono PCM WAV with a `pupi` chunk (JSON) holding the take's place in the score. */
-export function encodeWav(take: Take, tag: Omit<WavTag, 'v' | 'app' | 'startSt' | 'rate' | 'sr' | 'at' | 'part'>): Uint8Array {
+export function encodeWav(take: Take, tag: Omit<WavTag, 'v' | 'app' | 'startSt' | 'rate' | 'sr' | 'at' | 'part' | 'base'>): Uint8Array {
   const json = new TextEncoder().encode(
-    JSON.stringify({ v: 1, app: 'pupitre', ...tag, startSt: take.startSt, rate: take.rate, sr: take.sr, at: take.at, part: take.part } satisfies WavTag),
+    JSON.stringify({ v: 1, app: 'pupitre', ...tag, startSt: take.startSt, rate: take.rate, sr: take.sr, at: take.at, part: take.part, base: take.base } satisfies WavTag),
   );
   const tagLen = json.length + (json.length & 1); // chunks are padded to an even length
   const dataLen = take.pcm.length * 2;
@@ -347,7 +376,7 @@ export function takeFromWav(bytes: ArrayBuffer | Uint8Array): { take: Take; tag:
   for (let i = 0; i < n; i++) pcm[i] = dv.getInt16(i * 2, true);
   const t = w.tag;
   return {
-    take: { v: 1, sr: w.sr, startSt: Number(t.startSt) || 0, rate: Number(t.rate) || 1, at: Number(t.at) || Date.now(), durMs: (n / w.sr) * 1000, part: t.part, pcm },
+    take: { v: 1, sr: w.sr, startSt: Number(t.startSt) || 0, rate: Number(t.rate) || 1, at: Number(t.at) || Date.now(), durMs: (n / w.sr) * 1000, part: t.part, ...(Number(t.base) > 0 ? { base: Number(t.base) } : {}), pcm },
     tag: t,
   };
 }

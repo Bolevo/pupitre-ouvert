@@ -131,6 +131,50 @@ export const RATE_MIN = 0.4;
 export const RATE_MAX = 2; // a score at ♩ = 60 can be played up to ♩ = 120
 
 // ---------- pages ----------
+/** Where page `page` (printed number) is among the pages shown: a page sung again comes back in
+ *  the list (a movement written in the order sung, docs/CHT_FORMAT.md « Ordre chanté »), so the one nearest
+ *  to the page shown (`at`), forward on a tie. -1 when no page has that number. */
+export function nearestPage(nums: number[], page: number, at: number): number {
+  let best = -1;
+  nums.forEach((n, k) => {
+    if (n === page && (best < 0 || Math.abs(k - at) < Math.abs(best - at) || (Math.abs(k - at) === Math.abs(best - at) && k > best))) best = k;
+  });
+  return best;
+}
+
+/** A page of the pack where a movement's music goes on: `k` its place among the pages, `i` the
+ *  index (in mv.measures) of its first measure of that movement, `page` its printed number. */
+export interface PageTurn {
+  k: number;
+  i: number;
+  page: number;
+}
+
+/** The pages a movement is printed on, in the order of its music (a page sung again comes back),
+ *  each with the first of its measures on that page: where the pages turn. */
+export function pageTurns(pages: Pick<Page, 'page' | 'measures'>[], mv: Pick<Movement, 'id' | 'measures'>): PageTurn[] {
+  const at = new Map<number, number>();
+  mv.measures.forEach((m, i) => {
+    const n = parseInt(m.n, 10);
+    if (!at.has(n)) at.set(n, i);
+  });
+  const out: PageTurn[] = [];
+  pages.forEach((p, k) => {
+    let first = Infinity;
+    for (const b of p.measures) if (b.mv === mv.id) first = Math.min(first, at.get(b.n) ?? Infinity);
+    if (first !== Infinity) out.push({ k, i: first, page: p.page });
+  });
+  out.sort((a, b) => a.i - b.i || a.k - b.k);
+  return out.filter((t, j) => j === 0 || t.i !== out[j - 1].i);
+}
+
+/** The place in `turns` of the page that measure `i` is on (the first page before its first measure). */
+export function turnAt(turns: PageTurn[], i: number): number {
+  let j = 0;
+  while (j + 1 < turns.length && turns[j + 1].i <= i) j++;
+  return j;
+}
+
 /** The printed page numbers as ranges: « 4–15, 20–21, 25 ». */
 export function pageRanges(pages: Pick<Page, 'page'>[]): string {
   const ns = [...new Set(pages.map((p) => p.page))].sort((a, b) => a - b);

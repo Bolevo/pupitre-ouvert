@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LATE_OK, planNotes, takesOver, type EngineNote, type PlanInput, type Sounding } from '../src/audio/plan';
+import { channelOf, LATE_OK, OTHER_HALF, planNotes, routeHalves, takesOver, type EngineNote, type PlanInput, type Sounding } from '../src/audio/plan';
 
 const note = (t: number, d: number, part = 'T', midi = 60): EngineNote => ({ t, d, midi, part });
 const base = (notes: EngineNote[], over: Partial<PlanInput> = {}): PlanInput => ({
@@ -123,5 +123,36 @@ describe('takesOver: which earlier note fades when a new one starts', () => {
     expect(takesOver(before('P', 60), note(500, 500, 'P', 64), 10.5, true)).toBe(false); // other notes ring on
     expect(takesOver(before('P', 60, 2), note(500, 500, 'P', 60), 10.5, true)).toBe(true); // even while held
     expect(takesOver(before('P', 60), note(0, 500, 'P', 60), 10, true)).toBe(false); // the same instant: not itself
+  });
+});
+
+describe('the halves of a divided section (17/12/2026)', () => {
+  const divided = (): EngineNote[] => [
+    { t: 0, d: 500, midi: 72, part: 'S' }, // sung by all
+    { t: 500, d: 500, midi: 76, part: 'S', div: 1 },
+    { t: 500, d: 500, midi: 72, part: 'S', div: 2 },
+    { t: 500, d: 500, midi: 60, part: 'T', div: 2 }, // another section's half: stays on its channel
+  ];
+  it('the half not followed goes to its own channel, the rest stays on its part', () => {
+    const ns = divided();
+    expect(routeHalves(ns, 'S', 1)).toBe(true);
+    expect(ns.map(channelOf)).toEqual(['S', 'S', `S${OTHER_HALF}`, 'T']);
+    expect(routeHalves(ns, 'S', 1)).toBe(false); // nothing to change
+    routeHalves(ns, 'S', 2);
+    expect(ns.map(channelOf)).toEqual(['S', `S${OTHER_HALF}`, 'S', 'T']);
+    routeHalves(ns, 'A', 1); // another section followed: every note on its part
+    expect(ns.map(channelOf)).toEqual(['S', 'S', 'S', 'T']);
+    routeHalves(ns, 'T', 1);
+    expect(ns.map(channelOf)).toEqual(['S', 'S', 'S', `T${OTHER_HALF}`]);
+  });
+  it('« Soutien » and « Réécouter » act on my channel: the other half is heard whole, or not at all', () => {
+    const ns = divided();
+    routeHalves(ns, 'S', 1);
+    const { plan } = planNotes(base(ns, { support: (ch) => ch === 'S' }));
+    const at = (n: EngineNote) => plan.find((p) => p.n === n)!;
+    close(at(ns[1]).when, 10.75); // mine: its second half only
+    close(at(ns[2]).when, 10.5); // the other half's: whole
+    const focus = planNotes(base(ns, { support: (ch) => ch === 'S', focus: { part: 'S', until: 2000 } })).plan;
+    close(focus.find((p) => p.n === ns[1])!.when, 10.5); // replayed alone: heard whole
   });
 });

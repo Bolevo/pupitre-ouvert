@@ -15,8 +15,8 @@ import { computed, effect, signal, untracked } from '@preact/signals';
 import { del, get, keys, set } from './pack/db';
 import { capture, inputLatency, listMics, MicError, openMic, stop as stopStream } from './audio/recorder';
 import { saveBlob } from './util/download';
-import { encodeWav, MIN_TAKE_MS, safeFileName, takeFromFloat, takeFromWav, takeKey, TakeBuilder, type Take, type TakeMeta } from './audio/take';
-import { BASE, clampOffset, engine, hasEngine, movement, myPart, onEngine, onMove, parked, pause, play, playing, position, prefs, setPrefs, work } from './state';
+import { encodeWav, MIN_TAKE_MS, rebase, safeFileName, takeFromFloat, takeFromWav, takeKey, TakeBuilder, type Take, type TakeMeta } from './audio/take';
+import { BASE, clampOffset, engine, forgetInterruption, hasEngine, movement, myPart, onEngine, onMove, parked, pause, play, playing, position, prefs, setPrefs, work } from './state';
 import { tt, ttKey } from './i18n';
 
 /** The current movement's take (without its samples), or null. */
@@ -138,6 +138,7 @@ export async function startRecording() {
   const w = work.value;
   const mv = movement.value;
   if (!prefs.value.recOn || session || recBusy.value || !w || !mv) return;
+  forgetInterruption(); // (the music starts with the microphone, not before)
   const e = engine();
   const woke = e.resume(); // within the gesture (autoplay rules)
   const s: Session = { workId: w.pack.id, mvId: mv.id, part: myPart.value, endSt: mv.durationMs, stream: null, cap: null, builder: null, live: null, off: [] };
@@ -251,16 +252,45 @@ interface Stored extends TakeMeta {
   pcm: ArrayBuffer;
 }
 
-async function store(workId: string, mvId: string, t: Take) {
+/** The beginning of a movement that is a movement of its own (pack/types.ts, Movement.head): the
+ *  time of the movement's takes starts after it. */
+function headOf(workId: string, mvId: string) {
+  const w = work.value;
+  return w?.pack.id === workId ? w.pack.movements.find((m) => m.id === mvId)?.head : undefined;
+}
+
+/** A take as it is kept: its samples as a buffer, and where its movement starts (`base`). */
+function toStore(t: Take, base: number): Stored {
   const pcmCopy = t.pcm.byteOffset === 0 && t.pcm.byteLength === t.pcm.buffer.byteLength ? (t.pcm.buffer as ArrayBuffer) : (t.pcm.slice().buffer as ArrayBuffer);
-  const v: Stored = { v: 1, sr: t.sr, startSt: t.startSt, rate: t.rate, at: t.at, durMs: t.durMs, part: t.part, pcm: pcmCopy };
-  await set(takeKey(workId, mvId), v);
+  return { v: 1, sr: t.sr, startSt: t.startSt, rate: t.rate, at: t.at, durMs: t.durMs, part: t.part, ...(base > 0 ? { base } : {}), pcm: pcmCopy };
+}
+
+/** Keeps `t`, a take in the time of the movement as it is now. */
+async function store(workId: string, mvId: string, t: Take) {
+  const base = headOf(workId, mvId)?.ms ?? 0;
+  await set(takeKey(workId, mvId), toStore(t, base));
   // the movement on screen: this is its take now
   if (work.value?.pack.id === workId && movement.value?.id === mvId) {
     loaded = `${workId}\n${mvId}`;
     pcm = t.pcm;
-    take.value = { v: 1, sr: t.sr, startSt: t.startSt, rate: t.rate, at: t.at, durMs: t.durMs, part: t.part, workId, mvId };
+    take.value = { v: 1, sr: t.sr, startSt: t.startSt, rate: t.rate, at: t.at, durMs: t.durMs, part: t.part, ...(base > 0 ? { base } : {}), workId, mvId };
   }
+}
+
+/** A take kept from before the beginning of its movement became a movement of its own (it does
+ *  not say that its movement starts there: `base`): brought to its place, once. What was recorded
+ *  during that beginning goes to the movement it now is, unless that one has a take already.
+ *  -> the movement's take as it is kept from now on (undefined: nothing of it is in this movement). */
+async function bringToPlace(workId: string, mvId: string, v: Stored): Promise<Stored | undefined> {
+  const head = headOf(workId, mvId);
+  const base = head?.ms ?? 0;
+  const r = rebase({ ...v, startSt: Number(v.startSt) || 0, rate: Number(v.rate) || 1, durMs: (v.pcm.byteLength / 2 / v.sr) * 1000, pcm: new Int16Array(v.pcm) }, base);
+  // the beginning first: if this stops halfway, the take is still found as it was and done again
+  if (r.head && head && !(await get(takeKey(workId, head.id)))) await set(takeKey(workId, head.id), toStore(r.head, 0));
+  const kept = r.take ? toStore(r.take, base) : undefined;
+  if (kept) await set(takeKey(workId, mvId), kept);
+  else await del(takeKey(workId, mvId));
+  return kept;
 }
 
 let loaded = ''; // workId\nmvId of the take in memory (or of its absence)
@@ -275,10 +305,15 @@ async function loadTake(workId: string | undefined, mvId: string | undefined) {
   if (!key) return;
   const token = ++loading;
   try {
-    const v = (await get(takeKey(workId!, mvId!))) as Stored | undefined;
+    let v = (await get(takeKey(workId!, mvId!))) as Stored | undefined;
     if (token !== loading || loaded !== key || !v || !(v.pcm instanceof ArrayBuffer) || !(v.sr > 0)) return;
+    // recorded when the movement started elsewhere (its beginning is a movement of its own now)
+    if ((Number(v.base) || 0) !== (headOf(workId!, mvId!)?.ms ?? 0)) {
+      v = await bringToPlace(workId!, mvId!, v);
+      if (token !== loading || loaded !== key || !v) return;
+    }
     pcm = new Int16Array(v.pcm);
-    take.value = { v: 1, sr: v.sr, startSt: Number(v.startSt) || 0, rate: Number(v.rate) || 1, at: v.at, durMs: (pcm.length / v.sr) * 1000, part: v.part, workId: workId!, mvId: mvId! };
+    take.value = { v: 1, sr: v.sr, startSt: Number(v.startSt) || 0, rate: Number(v.rate) || 1, at: v.at, durMs: (pcm.length / v.sr) * 1000, part: v.part, ...(v.base ? { base: v.base } : {}), workId: workId!, mvId: mvId! };
     applyTake();
   } catch {
     /* no IndexedDB (private mode): no take */
@@ -344,6 +379,16 @@ export async function importTake(file: File) {
     if (ours) {
       t = ours.take;
       if (ours.tag.workId !== w.pack.id || ours.tag.mvId !== mv.id) note = ` ${tt('Il venait d’un autre mouvement : placé tel quel.')}`;
+      else {
+        // exported when the movement started elsewhere (before its beginning became a movement
+        // of its own): back at the same music
+        const here = rebase(t, mv.head?.ms ?? 0).take;
+        if (!here) {
+          say(tt('Cet enregistrement est en dehors de ce mouvement.'));
+          return;
+        }
+        t = here;
+      }
     } else {
       const ctx = engine().ctx;
       let audio: AudioBuffer;

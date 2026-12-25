@@ -62,9 +62,16 @@ m 13
   levée, dernière mesure).
 - Les lignes d'une mesure : `VOIX | contenu`. Voix : `S A T B` (chœur), `PR PL` (piano main droite /
   gauche). Deuxième voix sur une même portée (divisi, contrepoint au piano) : `S2 A2 T2 B2 PR2 PL2`.
+  Deux voix chantées sur une portée partagent sa ligne de paroles : quand deux syllabes tombent au même
+  instant, l'app montre celle de la première.
   Une voix absente d'une mesure = silence de mesure (mais écrire `R` est préférable pour le chœur).
   Sans aucune ligne `PR`/`PL` dans un mouvement, la partition compilée n'a pas de piano (a cappella).
 - Divisi chantés en accords simples (même rythme) : un accord `<a3 c#4>:4` dans la voix suffit.
+- **Pupitre divisé** (accord de deux notes, ou deux voix `S` et `S2`) : l'app propose alors
+  « Soprano 1 » (la note du haut, la voix `S`) et « Soprano 2 » (celle du bas, `S2`), et chacun ne voit
+  et n'entend en « ma voix » que sa note. Rien à écrire. Pour laisser un pupitre entier (deux chœurs
+  ou un soliste sur la même portée) : `whole: [T, B]`, ou des mesures `whole: {T: "1-5, 9-13"}`, sous
+  le mouvement dans `work.yaml`.
 
 ### Solistes
 
@@ -137,6 +144,65 @@ pour un texte en cyrillique avec sa prononciation imprimée, `T.ru |` et `T.tr |
 
 Toute hauteur ou durée incertaine reçoit un commentaire `# ?` (avec la cause) sur sa ligne :
 `grep -n "# ?" scores/*/src/*.cht` donne la liste à relire.
+
+## Corrections de l'imprimé
+
+Le fichier dit ce que la page imprime. Quand le chœur doit chanter **autre chose** (coquille avérée,
+décision du chef de chœur), la note ou la syllabe chantée est suivie, entre crochets, de ce que la
+page imprime :
+
+- `c#4:8[c4]` : on chante do♯, la page imprime do ; `g3:4[:8]` : même hauteur, autre valeur ;
+- `des[de]`, `vo-[va]` : dans les paroles.
+
+Dans l'app, ce qui est chanté est en violet ; la note imprimée reste à côté, petite et grise, jamais
+jouée. Une note seule (pas d'accord), la hauteur **ou** la valeur imprimée, pas les deux ; le crochet
+vient en dernier, après `~`. Une lecture seulement douteuse n'est pas une correction : `# ?`.
+
+## Ordre chanté : reprises, D.C., passages laissés de côté
+
+L'app ne revient jamais en arrière : elle joue le mouvement du début à la fin. Les fichiers `.cht`,
+`measures.tsv` et `pages.json` décrivent **l'imprimé**, chaque mesure une fois. Quand le chœur chante
+autre chose que l'imprimé d'un bout à l'autre, on n'y touche pas : `work.yaml` donne au mouvement la
+liste des passages chantés, en numéros de mesure de l'imprimé :
+
+```yaml
+movements:
+  - file: mvt1.musicxml
+    id: mvt1
+    title: "1. Chœur"
+    order:
+      - {measures: 1-16, label: "Chœur"}
+      - {measures: 17-32, label: "Couplet"}
+      - {measures: 1-16, label: "Chœur, 2e fois"}
+```
+
+- `compile.py` écrit les passages l'un après l'autre et renumérote les mesures dans l'ordre chanté, de 1
+  (de 0 si le premier passage part d'une levée). Ce sont ces numéros que l'app montre et que `keys`
+  emploie.
+- Une page rechantée revient dans l'app à sa place dans l'ordre, avec une étiquette violette en haut (le
+  `label`, puis le passage suivant) ; ce que le passage ne chante pas y est voilé de blanc.
+- Un seul passage (`- {measures: 33-102}`) : une partie du morceau seulement. À plusieurs, chacun a son
+  `label`. Volta 1 et 2 : `1-15`, puis `1-14` et `16-…`.
+- Un passage commence sur une attaque, pas au milieu d'une note liée. Une liaison qui en sort est
+  coupée, sauf si le passage suivant est la suite imprimée.
+- Demande la transcription `src/*.cht` (pas un MusicXML venu d'ailleurs).
+- Donner un `order` à une œuvre déjà dans l'app change sa musique : donner aussi un **nouvel `id`** au
+  mouvement, pour que l'enregistrement gardé sur l'appareil ne s'applique pas à une autre musique.
+- Les contrôles et les outils des pages gardent les numéros de l'imprimé. Une mesure citée par la
+  personne (« Copier où j'en suis ») est un numéro chanté : l'`order` dit à quelle mesure imprimée elle
+  correspond.
+
+## Quand les portées ne sont pas celles des voix
+
+| Cas | En-tête de la page | Résultat |
+|---|---|---|
+| Un solo chanté par deux pupitres, sur une portée | `unison B=T` | `B` reçoit la ligne de `T` là où `B` n'a pas de ligne |
+| Une portée pour deux pupitres (sopranos et altos) | `divisi A=S` | `S` garde la note du haut des accords, `A` reçoit celle du bas |
+
+Une mesure où le chœur ne chante pas ce que sa portée imprime (voix réparties autrement par le chef) :
+la ligne imprimée reste, une ligne `sung` dit ce qui est chanté. `sung B | =T` : les basses chantent la
+ligne `T` de la mesure, paroles comprises ; `sung T | R` : les ténors se taisent ; `sung B | c3:2.` : les
+notes en toutes lettres, avec `sung B.fr | …`.
 
 ## Contrôles (check.py)
 

@@ -76,4 +76,11 @@ describe('airySyllables', () => {
     expect(airySyllables('<syl>la</syl>')).toBe('<syl>la</syl>');
     expect(airySyllables('<syl wordpos="m" con="d"> </syl>')).toBe('<syl wordpos="m" con="d"> </syl>');
   });
+  it('a syllable held over several notes inside a word: hyphens up to the next one, not a line', () => {
+    expect(airySyllables('<syl wordpos="i" con="u">son</syl>')).toBe('<syl wordpos="i" con="d">son\u00a0</syl>');
+    expect(airySyllables('<syl con="u" wordpos="m">pet</syl>')).toBe('<syl con="d" wordpos="m">\u00a0pet\u00a0</syl>');
+    // the end of a word held: the line stays
+    expect(airySyllables('<syl wordpos="t" con="u">nez</syl>')).toBe('<syl wordpos="t" con="u">\u00a0nez</syl>');
+    expect(airySyllables('<syl wordpos="s" con="u">Ah,</syl>')).toBe('<syl wordpos="s" con="u">Ah,</syl>');
+  });
 });

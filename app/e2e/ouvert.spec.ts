@@ -334,11 +334,18 @@ test('the help says how to add a score, and the page for an AI carries the metho
   expect(html).not.toContain('<!-- METHODE -->');
   // the sentence a singer gives to an AI names this page
   await expect(page.locator('#phrase')).toContainText('https://bolevo.github.io/pupitre-ouvert/creer.html');
+  // one for a powerful model, one for a fast one (page by page), one to have an archive read again;
+  // each names a section that the method has
+  const sentences = page.locator('.prompt p');
+  await expect(sentences).toHaveCount(3);
+  for (const s of await sentences.allTextContents()) expect(s).toContain('https://bolevo.github.io/pupitre-ouvert/creer.html');
+  await expect(sentences.nth(1)).toContainText('« Régler votre rythme »');
+  for (const title of ['Régler votre rythme', 'Relire une archive']) await expect(page.locator('#methode h2', { hasText: title })).toHaveCount(1);
   // the kit is served beside the app, with the tools and the example
   const kit = await request.get('/kit.zip');
   expect(kit.ok()).toBe(true);
   const names = Object.keys(unzipSync(new Uint8Array(await kit.body())));
-  for (const f of ['docs/CREER.md', 'docs/CREATE.md', 'docs/ARCHIVE.md', 'LICENSE', 'pipeline/publish.py', 'pipeline/check_pack.py', 'pipeline/reopen.py', 'pipeline/requirements.txt', 'tools/source.py', 'tools/omr/pages.py', 'pipeline/cht/heads.py', 'scores/locus-iste/work.yaml', 'scores/locus-iste/src/008.cht', 'scores/locus-iste/source.pdf', 'scores/schubert-kyrie/src/003.cht']) {
+  for (const f of ['docs/CREER.md', 'docs/CREATE.md', 'docs/ARCHIVE.md', 'LICENSE', 'pipeline/publish.py', 'pipeline/check_pack.py', 'pipeline/reopen.py', 'pipeline/requirements.txt', 'tools/source.py', 'tools/omr/pages.py', 'pipeline/cht/heads.py', 'pipeline/cht/audit.py', 'pipeline/proofread.py', 'pipeline/order.py', 'pipeline/fonts/OFL.txt', 'scores/locus-iste/work.yaml', 'scores/locus-iste/src/008.cht', 'scores/locus-iste/source.pdf', 'scores/schubert-kyrie/src/003.cht']) {
     expect(names).toContain(`pupitre-ouvert/${f}`);
   }
   expect(names.filter((n) => n.startsWith('pupitre-ouvert/app/'))).toEqual([]);

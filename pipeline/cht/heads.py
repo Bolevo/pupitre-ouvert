@@ -108,7 +108,8 @@ def cells_of(work: Path, cht: Path) -> list[tuple]:
                 if m is None or name not in m.voices:
                     continue
                 want = sorted(p.octave * 7 + STEP.index(p.step) - BOTTOM_LINE[name]
-                              for ev in m.voices[name] if ev.kind == "note" for p in ev.pitches)
+                              for ev in m.voices[name] if ev.kind == "note"
+                              for p in (ev.printed or ev).pitches)      # (a misprint corrected: what the page prints)
                 if not want:
                     continue
                 # at the start of a system: past the clef and the key signature, whose signs are marks too

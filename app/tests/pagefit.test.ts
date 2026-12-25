@@ -30,6 +30,12 @@ describe('fitPages', () => {
     expect(fitPages({ w: 360, h: 400 }, paper, LIST_W, 52).scale).toBe(344 / 1300);
   });
 
+  it('a phone: the page on screen fills the width, whatever the width of the others (cropped pages differ)', () => {
+    expect(fitPages({ w: 360, h: 400 }, paper, 0, 52, true, 1100).scale).toBe(344 / 1100);
+    // wide screens: one scale for every page of the work, whatever the page on screen
+    expect(fitPages({ w: 1900, h: 700 }, paper, 0, NAV, false, 1100).scale).toBe(fitPages({ w: 1900, h: 700 }, paper, 0, NAV).scale);
+  });
+
   it('a wide screen: the tallest page fits and the music of every page stays above the navigator', () => {
     const f = fitPages({ w: 1900, h: 700 }, paper, 0, NAV);
     expect(f.narrow).toBe(false);

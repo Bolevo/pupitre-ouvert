@@ -48,6 +48,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from tools.page_staves import MARGIN, line_mask, system_staves, write_pages  # noqa: E402
+from pipeline.order import load_order  # noqa: E402
 
 INK = 170          # gray level below which a pixel is ink
 REACH = 34         # staff spaces searched from the left edge of the system
@@ -67,12 +68,17 @@ ROOM = 2.0         # staff spaces of the measure left to cross after the start, 
 def signatures(work_dir: Path) -> dict[tuple[int, str], tuple[int, bool]]:
     """(movement number, 1-based in work.yaml order; printed measure number) -> (accidentals of
     the key signature in force, a time signature is printed in this measure). Compiled
-    movements only."""
+    movements only. A movement sung in another order than printed (work.yaml `order`) is
+    compiled in that order: its signatures are read from its sources (src/*.cht), which are the
+    print, like the pages."""
     cfg = yaml.safe_load((work_dir / "work.yaml").read_text(encoding="utf-8"))
     out = {}
     for i, mv in enumerate(cfg["movements"]):
         f = work_dir / mv["file"]
         if not f.exists():
+            continue
+        if load_order(mv):
+            out.update(_printed_signatures(work_dir, mv, i + 1))
             continue
         fifths, time = 0, None
         for me in ET.parse(f).getroot().find("part").findall("measure"):
@@ -84,6 +90,24 @@ def signatures(work_dir: Path) -> dict[tuple[int, str], tuple[int, bool]]:
                     new = (a.findtext("time/beats"), a.findtext("time/beat-type"))
                     shown, time = shown or new != time, new
             out[(i + 1, me.get("number"))] = (abs(fifths), shown)
+    return out
+
+
+def _printed_signatures(work_dir: Path, mv: dict, number: int) -> dict[tuple[int, str], tuple[int, bool]]:
+    """signatures() of one movement from its .cht pages: what a compilation in printed order
+    would give (the key in force; a time signature at the first measure and where it changes)."""
+    from pipeline.cht.parse import Context, movement_files
+    stem = Path(mv["file"]).stem
+    if not stem.startswith("mvt") or not stem[3:].isdigit():
+        raise ValueError(f"{mv['file']}: a movement with an `order` is compiled from src/*.cht (mvtN.musicxml)")
+    ctx, first, out = Context(), True, {}
+    for pg in movement_files(work_dir / "src", int(stem[3:])):
+        ctx.apply(pg.meta)
+        for m in pg.measures:
+            before = ctx.time
+            ctx.apply(m.meta)
+            out[(number, str(m.number))] = (abs(ctx.key), first or ctx.time != before)
+            first = False
     return out
 
 

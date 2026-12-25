@@ -54,8 +54,13 @@ def work_staves(work: Path) -> list[str] | None:
     cfg = Path(work).parent / "work.yaml"
     if not cfg.exists():
         return None
-    import yaml
-    v = (yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}).get("staves")
+    text = cfg.read_text(encoding="utf-8")
+    try:
+        import yaml
+        v = (yaml.safe_load(text) or {}).get("staves")
+    except ImportError:         # the crops and the checks work without PyYAML: `staves: [S, A, T, B]` on one line
+        m = re.search(r"^staves:\s*\[([^\]]*)\]", text, re.M)
+        v = m.group(1).replace('"', "").replace("'", "") if m else None
     if isinstance(v, str):
         v = [x.strip() for x in v.replace(",", " ").split()]
     return [str(x) for x in v] if v else None

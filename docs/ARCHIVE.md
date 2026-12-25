@@ -56,7 +56,14 @@ lyrics:                        # facultatif : le nom des lignes de paroles (coup
   « II. Andante ») : l'app en tire l'onglet. Options par mouvement :
   `keys: [{m: 1, name: "ré majeur"}, {m: 45, name: "si mineur"}]` (le ton, par numéro de mesure,
   en français ; sans cela l'app le devine de l'armure et des notes) ; `tempo: "Allegro"` (le mot
-  de tempo du début, s'il manque dans la partition).
+  de tempo du début, s'il manque dans la partition) ;
+  `order` : les passages chantés, dans l'ordre (reprises, D.C., morceau pris en partie) — voir
+  [`CHT_FORMAT.md`](CHT_FORMAT.md), « Ordre chanté » ;
+  `whole` : les pupitres à ne pas partager en deux moitiés là où leur portée porte deux notes à la fois ;
+  `intro: {id: mvt1-intro, title: "Introduction", last: 47}` : les mesures 1 à 47 deviennent un mouvement à
+  part, la suite garde l'`id` du mouvement et ses numéros de mesure.
+- `defaultMovement: mvt1` (facultatif) : le mouvement montré à la première ouverture, si ce n'est pas le
+  premier (après une introduction, par exemple).
 - `parts` (facultatif) : pour nommer ou classer une partie autrement que d'après son nom, par
   exemple `parts: {"Voice": {id: S, name: "Soprano solo"}}` ou `{"Harpe": {kind: accomp}}`.
 
@@ -80,8 +87,8 @@ Un fichier MusicXML 3 ou 4 (`.musicxml`, ou `.mxl`) par mouvement, partition com
   pour la suivante ; `<syllabic>` correct (les traits d'union en dépendent).
 - **Armure et mesure** à chaque changement ; liaisons de prolongation en `<tie>`.
 
-Limites connues : les reprises ne sont pas rejouées (la musique est jouée une fois, dans l'ordre
-écrit : recopier ce qui doit être réentendu) ; les notes d'ornement sont ignorées ; les trémolos
+Limites connues : les reprises d'un MusicXML ne sont pas rejouées (la musique est jouée une fois, dans
+l'ordre écrit : `order` pour une œuvre transcrite en `.cht`, sinon recopier ce qui doit être réentendu) ; les notes d'ornement sont ignorées ; les trémolos
 écrits en toutes notes à l'accompagnement sont joués deux fois plus lentement.
 
 ### pages/ (facultatif, mais c'est ce qui fait suivre la partition)
@@ -140,7 +147,7 @@ mesures, durées, paroles de chaque voix), d'après l'archive construite : lance
 | `<mouvement>.mei` | la partition du mouvement (MEI écrit par Verovio), dessinée par l'app |
 | `pages/pNNN.webp` | les pages (webp, png ou jpg) |
 | `fiche.md` | la fiche |
-| `source/…` | ce dont l'archive est faite : `work.yaml`, `src/NNN.cht`, `mvtN.musicxml`, `pages/pages.json`, `pages/staves.json`, `work/*.tsv` |
+| `source/…` | ce dont l'archive est faite : `work.yaml`, `src/NNN.cht`, `mvtN.musicxml`, `pages/pages.json`, `pages/staves.json`, `work/*.tsv` ; les pages telles qu'imprimées, pour un mouvement qui a un `order` |
 
 `source/` n'est pas lu par l'app : elle le garde tel quel et le rend avec l'archive
 (« Enregistrer l'archive »). `pipeline/publish.py` l'y met ; `python pipeline/reopen.py
@@ -183,6 +190,11 @@ Ce qui doit être vrai (et que les deux contrôles vérifient) :
 - chaque page : son image est dans l'archive et mesure `w` × `h` ; chaque case désigne un
   mouvement (`mv` = son `id`), un système de la page (`sys`) et une mesure qui existe.
 - `fiche`, s'il est donné, nomme un fichier de l'archive.
+
+Champs facultatifs, sans lesquels une archive reste entièrement valable (une archive ancienne n'a pas à
+être refaite) : `div` d'une note, 1 ou 2 : chantée par la moitié haute ou basse d'un pupitre divisé (absent :
+par tous) ; `defaultMovement` de l'œuvre ; `head` d'un mouvement : `{id, ms}`, le mouvement qui était son
+début et sa durée ; `app` de l'œuvre : le niveau d'app qu'elle demande (2 avec `head`, absent sinon).
 
 Une archive faite autrement qu'avec `pipeline/build_pack.py` est acceptée si elle respecte cela ;
 le plus sûr reste de produire le MusicXML et de laisser le constructeur écrire le reste (le MEI

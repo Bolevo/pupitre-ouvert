@@ -14,7 +14,7 @@
 // again later. Pupitre then plays like a music app: the silent switch does not mute it (the audio
 // session is set to "playback" for the Web Audio as well, see engine.ts).
 import { effect } from '@preact/signals';
-import { between, movement, nextMovement, parked, playing, playStartHooks, position, prefs, previousMovement, seekParked, toggle, work } from './state';
+import { between, movement, musicOn, nextMovement, parked, playStartHooks, position, prefs, previousMovement, seekParked, systemPaused, systemResumed, toggle, work } from './state';
 
 /** A WAV file of `secs` seconds of silence (8 kHz, 16-bit mono, the most widely read form).
  *  Media sessions are only given for media longer than a few seconds. */
@@ -45,13 +45,21 @@ export function startMediaKeys(): () => void {
   const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined;
   if (!ms) return () => {};
   const el = new Audio();
-  el.src = URL.createObjectURL(silentWav());
   el.loop = true;
-  el.preload = 'auto';
   el.setAttribute('aria-hidden', 'true');
   // pauses asked by us whose `pause` event has not come yet (it comes later, maybe after the
   // music started again: a change of movement stops then restarts it)
   let ourPauses = 0;
+  // the same for its starts: a `play` event that is not ours is the system giving the sound back
+  let ourPlays = 0;
+  const start = () => {
+    // its recording given at the first start only: a loaded element makes Chrome open an audio
+    // output at once, playing silence for 10 s (12/2026, see engine.ts' constructor)
+    if (!el.src) el.src = URL.createObjectURL(silentWav());
+    if (!el.paused) return;
+    ourPlays++;
+    void el.play().catch(() => (ourPlays = Math.max(0, ourPlays - 1))); // refused (no gesture yet): the keys wait
+  };
 
   const on = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {
     try {
@@ -60,7 +68,11 @@ export function startMediaKeys(): () => void {
       /* action not supported by this browser */
     }
   };
-  const active = () => playing.value || between.value;
+  // the music on, or going on by itself in a moment (the breath between two movements, a start
+  // under way): the element keeps playing from one movement to the next, as within a movement.
+  // Paused and started again there (until 12/2026), the session lost, on a locked Android phone,
+  // what keeps a music app going: the music stopped a few seconds into the next movement.
+  const active = () => musicOn.value;
   on('play', () => !active() && toggle());
   on('pause', () => active() && toggle());
   on('stop', () => active() && toggle());
@@ -92,23 +104,31 @@ export function startMediaKeys(): () => void {
   playStartHooks.add(afterStart);
   const refresh = setInterval(() => active() && showPosition(), 5000);
 
-  // the system took the sound away from the page (a call, another app): the music stops too
+  // the system took the sound away from the page (a call, a voice message, another app): the
+  // music stops too, where it is…
   const onSysPause = () => {
     if (ourPauses > 0) ourPauses--;
-    else if (active()) toggle();
+    else if (active()) systemPaused();
   };
   el.addEventListener('pause', onSysPause);
-  // started inside the gesture that starts the music (required on iOS, harmless elsewhere)
-  const prime = () => {
-    if (el.paused) void el.play().catch(() => {});
+  // … and goes on when the system gives the sound back (Android starts this element again then),
+  // unless the music was moved or started meanwhile: the element then waits, paused, as the music
+  const onSysPlay = () => {
+    if (ourPlays > 0) ourPlays--;
+    else if (!active() && !systemResumed()) {
+      ourPauses++;
+      el.pause();
+    }
   };
+  el.addEventListener('play', onSysPlay);
+  // started inside the gesture that starts the music (required on iOS, harmless elsewhere)
+  const prime = start;
   playStartHooks.add(prime);
 
   const offState = effect(() => {
     const go = active();
-    if (go) {
-      if (el.paused) void el.play().catch(() => {}); // refused (no gesture yet): the keys wait
-    } else if (!el.paused) {
+    if (go) start();
+    else if (!el.paused) {
       ourPauses++;
       el.pause();
     }
@@ -137,8 +157,9 @@ export function startMediaKeys(): () => void {
     playStartHooks.delete(afterStart);
     clearInterval(refresh);
     el.removeEventListener('pause', onSysPause);
+    el.removeEventListener('play', onSysPlay);
     el.pause();
-    URL.revokeObjectURL(el.src);
+    if (el.src) URL.revokeObjectURL(el.src);
     for (const a of ['play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekto'] as MediaSessionAction[]) on(a, null);
   };
 }

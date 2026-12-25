@@ -96,6 +96,16 @@ liste les notes chantées que le clavier ne joue à aucune octave pendant qu'ell
 réduction double presque toujours le chœur : chaque ligne désigne un endroit à relire, dans la
 voix et au clavier.
 
+`python pipeline/proofread.py scores/<id> --pages 13` réunit ce qui se compte, et dit si la page a été
+comparée depuis sa dernière modification.
+
+**Une seconde lecture** trouve ce que les contrôles ne voient pas (un rythme, une altération) : un
+autre lecteur, qui n'a pas vu la première, réécrit les notes des voix dans un autre
+dossier (`scores/<id>/relecture/src/NNN.cht`, sans paroles ni clavier).
+`python pipeline/cht/audit.py scores/<id> --against scores/<id>/relecture` liste chaque mesure où les deux
+diffèrent ; chaque écart se tranche au zoom, sur la page. Pour une musique qui revient :
+`audit.py scores/<id> --same 1:1-16=17-32` compare les deux passages.
+
 Une page est au point quand `check.py` ne signale plus d'erreur (ses avertissements — tessiture,
 saut de plus d'une octave — désignent souvent une erreur d'octave ou de clé), que les mesures
 listées par `heads.py` ont été relues, que chaque système concorde avec sa gravure, et que `grep -n "# ?" scores/<id>/src/NNN.cht` ne liste que de vrais doutes.

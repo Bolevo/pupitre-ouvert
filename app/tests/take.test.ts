@@ -6,6 +6,7 @@ import {
   NORM_MAX_GAIN,
   parseWav,
   planTake,
+  rebase,
   renderSegment,
   safeFileName,
   sameRate,
@@ -218,6 +219,69 @@ describe('WAV with the pupi chunk', () => {
     expect(parseWav(other)?.tag).toBeNull();
     expect(takeFromWav(other)).toBeNull();
     expect(takeFromWav(new Uint8Array([1, 2, 3]))).toBeNull();
+  });
+});
+
+describe('rebase: a take kept from before the beginning of its movement became a movement of its own', () => {
+  // 1000 samples a second; the sample i holds the value i: what is kept, and from where, can be read
+  const SR = 1000;
+  const of = (startSt: number, seconds: number, over: Partial<Take> = {}): Take => ({ v: 1, sr: SR, startSt, rate: 1, at: 7, durMs: seconds * 1000, part: 'T', pcm: Int16Array.from({ length: seconds * SR }, (_, i) => i), ...over });
+  const CUT = 188_000; // Taneyev I: the piano's introduction, measures 1-47 at 60 to the quarter
+
+  it('sung after the introduction (every take, in practice): the same samples, 188 s earlier, marked', () => {
+    const t = of(195_500, 30);
+    const r = rebase(t, CUT);
+    expect(r.head).toBeNull();
+    expect(r.take).toMatchObject({ startSt: 7_500, durMs: 30_000, rate: 1, at: 7, part: 'T', base: CUT });
+    expect(r.take!.pcm).toBe(t.pcm); // nothing is copied
+    expect(takeEndSt(r.take!)).toBe(takeEndSt(t) - CUT);
+  });
+  it('already at its place: comes back as it is, whatever the number of times', () => {
+    const once = rebase(of(195_500, 30), CUT).take!;
+    expect(rebase(once, CUT)).toEqual({ take: once, head: null });
+    expect(rebase(once, CUT).take).toBe(once);
+    const whole = of(5_000, 10);
+    expect(rebase(whole, 0)).toEqual({ take: whole, head: null }); // a movement that was never cut
+  });
+  it('recorded during the introduction only: it goes to the introduction, where it was', () => {
+    const r = rebase(of(10_000, 20), CUT);
+    expect(r.take).toBeNull();
+    expect(r.head).toMatchObject({ startSt: 10_000, durMs: 20_000 });
+    expect(r.head!.base).toBeUndefined();
+    expect(r.head!.pcm.length).toBe(20_000);
+  });
+  it('started before the choir comes in: cut at that barline, each side to its movement', () => {
+    const r = rebase(of(180_000, 30), CUT); // 8 s of introduction, 22 s of the rest
+    expect(r.head).toMatchObject({ startSt: 180_000, durMs: 8_000 });
+    expect([r.head!.pcm[0], r.head!.pcm.at(-1)]).toEqual([0, 7_999]);
+    expect(r.take).toMatchObject({ startSt: 0, durMs: 22_000, base: CUT });
+    expect([r.take!.pcm[0], r.take!.pcm.at(-1)]).toEqual([8_000, 29_999]);
+  });
+  it('at another tempo: the cut is where the music is, not where the clock is', () => {
+    const r = rebase(of(184_000, 20, { rate: 0.5 }), CUT); // at half speed 4 s of music take 8 s
+    expect(r.head).toMatchObject({ startSt: 184_000, durMs: 8_000, rate: 0.5 });
+    expect(r.take).toMatchObject({ startSt: 0, durMs: 12_000, rate: 0.5, base: CUT });
+    expect(r.take!.pcm[0]).toBe(8_000);
+  });
+  it('a side shorter than a second is not a take', () => {
+    expect(rebase(of(187_500, 10), CUT).head).toBeNull(); // half a second before the barline
+    expect(rebase(of(187_500, 10), CUT).take).toMatchObject({ startSt: 0, durMs: 9_500 });
+    expect(rebase(of(180_000, 8.4), CUT).take).toBeNull(); // 0.4 s after it
+    expect(rebase(of(180_000, 8.4), CUT).head).toMatchObject({ durMs: 8_000 });
+  });
+  it('the other way (a movement given its beginning back): later by as much, nothing cut', () => {
+    const cut = rebase(of(195_500, 30), CUT).take!;
+    const back = rebase(cut, 0);
+    expect(back.head).toBeNull();
+    expect(back.take).toMatchObject({ startSt: 195_500, durMs: 30_000 });
+    expect(back.take!.base).toBeUndefined();
+  });
+  it('an exported WAV carries where its movement started; one exported before the cut says nothing', () => {
+    const cut = rebase(of(195_500, 2), CUT).take!;
+    expect(takeFromWav(encodeWav(cut, { workId: 'taneyev-op1', mvId: 'mvt1' }))!.take.base).toBe(CUT);
+    const old = takeFromWav(encodeWav(of(195_500, 2), { workId: 'taneyev-op1', mvId: 'mvt1' }))!.take;
+    expect(old.base).toBeUndefined();
+    expect(rebase(old, CUT).take).toMatchObject({ startSt: 7_500, base: CUT }); // imported today: at the same music
   });
 });
 

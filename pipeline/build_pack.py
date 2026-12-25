@@ -29,11 +29,18 @@ import xml.etree.ElementTree as ET
 import verovio
 import yaml
 
+from musicxml_slice import cut_musicxml
+from order import load_order
+
 # Verovio's remarks on the scores it reads ("an expansion cannot be generated…", once per
 # repeat) are not ours to act on: only its errors are printed
 verovio.enableLog(verovio.LOG_ERROR)
 
 PACK_VERSION = 1
+# The oldest app that may open a pack, written in pack.json (`app`) only by a work that needs more
+# than the first one: 2 = a movement cut in two (`head`): the app brings the recordings a device
+# kept to their new place. An older app that reads such a pack shows it as well, without that.
+APP_CUT = 2
 MEI_NS = "http://www.music-encoding.org/ns/mei"
 XML_ID = "{http://www.w3.org/XML/1998/namespace}id"
 NS = {"m": MEI_NS}
@@ -254,16 +261,20 @@ def localname(el) -> str:
     return el.tag.split("}")[-1]
 
 
-def build_movement(work_dir: Path, mv: dict, idx: int, cfg: dict, out_dir: Path) -> dict:
+def build_movement(work_dir: Path, mv: dict, idx: int, cfg: dict, out_dir: Path,
+                   xml: str | None = None, seed: int | None = None) -> dict:
+    """`xml`: the score to build instead of the whole file (one part of a movement cut in two,
+    see `build`); `seed`: of its ids (two parts of one file must not draw the same ones)."""
     src = work_dir / mv["file"]
-    xml = read_musicxml(src)
+    xml = read_musicxml(src) if xml is None else xml
+    seed = 1000 + idx if seed is None else seed
     parts = classify_parts(musicxml_parts(xml), cfg.get("parts"))
     staff_part = {s: p["id"] for p in parts for s in p["staves"]}
 
     _chord_cache.clear()  # keyed by id(): never reuse an entry from a previous movement's tree
 
     tk = verovio.toolkit()
-    tk.setOptions({"xmlIdSeed": 1000 + idx, "xmlIdChecksum": True})
+    tk.setOptions({"xmlIdSeed": seed, "xmlIdChecksum": True})
     if not tk.loadData(xml):
         raise RuntimeError(f"Verovio failed to load {src}")
     mei = tk.getMEI({"removeIds": False})
@@ -272,7 +283,7 @@ def build_movement(work_dir: Path, mv: dict, idx: int, cfg: dict, out_dir: Path)
 
     # Reload the MEI itself so every id below comes from the shipped file.
     tk2 = verovio.toolkit()
-    tk2.setOptions({"xmlIdSeed": 1000 + idx, "xmlIdChecksum": True})  # deterministic, whatever ran before
+    tk2.setOptions({"xmlIdSeed": seed, "xmlIdChecksum": True})  # deterministic, whatever ran before
     tk2.loadData(mei)
     timemap = tk2.renderToTimemap({"includeMeasures": True, "includeRests": False})
 
@@ -290,6 +301,8 @@ def build_movement(work_dir: Path, mv: dict, idx: int, cfg: dict, out_dir: Path)
     lyric_cfg = {int(k): v for k, v in (cfg.get("lyrics") or {}).items()}
 
     measures, notes, verses_seen = [], [], set()
+    with_words: set[str] = set()          # the parts that have words to sing
+    staff_layers: dict[tuple[str, int], set[str]] = {}  # (part, measure index) -> its voices that sing or rest
     cur_sig, cur_mode = None, None
     cur_meter = (4, 4)
     tie_start, tie_end = set(), set()
@@ -369,6 +382,8 @@ def build_movement(work_dir: Path, mv: dict, idx: int, cfg: dict, out_dir: Path)
             sn = int(staff.get("n"))
             part = staff_part.get(sn, f"staff{sn}")
             for layer in staff.findall("m:layer", NS):
+                if any(localname(x) in ("note", "chord", "rest", "mRest") for x in layer.iter()):
+                    staff_layers.setdefault((part, midx), set()).add(layer.get("n") or "1")
                 # grace notes and chords are drawn, not timed (no metric value); Verovio's timemap
                 # gives them time taken from the main note that follows (up to a whole beat for a
                 # grace chord, Taneyev I.164): that note is given back its written onset
@@ -384,10 +399,14 @@ def build_movement(work_dir: Path, mv: dict, idx: int, cfg: dict, out_dir: Path)
                             grace_at = first
                         continue
                     k = len(notes)
+                    if _verses(ev, ev.findall(".//m:note", NS) if en == "chord" else [ev]):
+                        with_words.add(part)
                     _add_event(notes, ev, ev.findall(".//m:note", NS) if en == "chord" else [ev], part, sn, midx,
                                on_ms, off_ms, tk2, tie_start, tie_end, verses_seen)
                     for n in notes[k:]:
-                        n["layer"] = layer.get("n")
+                        n["layer"] = layer.get("n") or "1"
+                        if en == "chord":
+                            n["_chord"] = k  # the notes of one stem (mark_halves)
                     if grace_at is not None:
                         for n in notes[k:]:
                             if grace_at < n["t"] <= grace_at + 2000:
@@ -400,11 +419,51 @@ def build_movement(work_dir: Path, mv: dict, idx: int, cfg: dict, out_dir: Path)
         where = sorted({measures[x]["n"] for t in tremolos for x in range(t[3], t[4] + 1)}, key=lambda n: (len(n), n))
         print(f"{mv.get('id', f'mv{idx + 1}')}: tremolos played at half their written rate, "
               f"{sum(t[5] for t in tremolos)} strokes in measures {where[0]}-{where[-1]}")
-    _merge_ties(notes, tie_prev)
+    shared = dict(mv.get("divisi") or {})
+    # `solo`: the other voices of a section's staff are a soloist's: a part of its own (a name),
+    # or sung by one half of the section (1 or 2: Berlioz, Teresa by the first sopranos)
+    solo = dict(mv.get("solo") or {})
+    own = {k: v for k, v in solo.items() if not isinstance(v, int)}
+    sung_by = {k: v for k, v in solo.items() if isinstance(v, int)}
+    for k, v in sung_by.items():
+        if v not in (1, 2):
+            raise ValueError(f"{mv.get('id', f'mv{idx + 1}')}: solo {k}: {v}, a half is 1 or 2")
+    if shared or own:
+        share_staves(notes, parts, shared, mv.get("id", f"mv{idx + 1}"), own)
+        for k, lay in staff_layers.items():  # a soloist's voice is no second voice of the section
+            if k[0] in own:
+                staff_layers[k] = {x for x in lay if x == "1"}
+    whole = whole_measures(mv.get("whole"), measures, mv.get("id", f"mv{idx + 1}"))
+    divided = {k: v for k, v in staff_layers.items() if len(v) > 1 and not _left_whole(whole, *k)}
+    # sections of a choir only (their names, or words to sing): the double stops of a violin are its own
+    voices = [p["id"] for p in parts if p["kind"] == "voice" and (p["id"] in SOURCE_NAMES or p["id"] in with_words)]
+
+    def apart(a, b):
+        # one pitch in the two voices of a divided section's staff, not for the same length: each
+        # half keeps its own note (merged, the longer would be the whole section's)
+        return (a["part"] in voices and not NUMBERED.match(a["part"])
+                and a.get("layer") != b.get("layer") and abs(a["d"] - b["d"]) >= 30 and (a["part"], a["m"]) in divided)
+
+    if shared:
+        # the parts of a shared staff share its heads (and their ids): their ties are followed
+        # apart, each part on its own notes
+        groups = [[n for n in notes if n["part"] not in shared], [n for n in notes if n["part"] in shared]]
+        for g in groups:
+            _merge_ties(g, tie_prev, apart)
+        notes[:] = groups[0] + groups[1]
+    else:
+        _merge_ties(notes, tie_prev, apart)
     notes.sort(key=lambda n: (n["t"], n["part"], -n["midi"]))
+    halves = mark_halves(notes, voices, divided, whole, lambda k: measures[k]["n"], sung_by)
+    for part, (count, first, last) in halves.items():
+        print(f"{mv.get('id', f'mv{idx + 1}')}: {part} divided (1 = upper, 2 = lower) in {count} notes, "
+              f"measures {measures[first]['n']}-{measures[last]['n']}")
     for n in notes:
         del n["staff"]  # only needed to merge ties (the app maps parts to staves via parts[].staves)
-        n.pop("layer", None)  # only needed to find the tremolos
+        n.pop("layer", None)  # only needed to find the tremolos and the halves
+        n.pop("_chord", None)
+        n.pop("_unison", None)
+        n.pop("_ms", None)
     duration = max((n["t"] + n["d"] for n in notes), default=0)
     for i, m in enumerate(measures):  # measures without onsets (full rests) get interpolated times
         if m["t"] is None:
@@ -456,6 +515,54 @@ def build_movement(work_dir: Path, mv: dict, idx: int, cfg: dict, out_dir: Path)
         "tempos": tempos,
         **({"keys": keys} if keys else {}),
     }
+
+
+def end_ms(xml: str) -> int:
+    """Where the music of a score ends, rests included (ms at its written tempo)."""
+    tk = verovio.toolkit()
+    if not tk.loadData(xml):
+        raise RuntimeError("Verovio failed to load the score")
+    return round(tk.renderToTimemap({"includeMeasures": True, "includeRests": True})[-1]["tstamp"])
+
+
+def keys_of_part(keys: list[dict] | None, first: int | None, last: int | None) -> list[dict]:
+    """work.yaml `keys` of a movement, for the part of it that runs from the printed measure
+    `first` (None: its start) to `last` (None: its end): the key in force where the part starts
+    is named at its first measure."""
+    out, before = [], None
+    for k in sorted(keys or [], key=lambda k: int(k.get("m", 1))):
+        m = int(k.get("m", 1))
+        if first is not None and m <= first:
+            before = {**k, "m": first}
+        elif last is None or m <= last:
+            out.append(k)
+    return ([before] if before else []) + out
+
+
+def build_cut(work_dir: Path, mv: dict, idx: int, cfg: dict, out_dir: Path) -> tuple[dict, dict, int]:
+    """A movement whose beginning is a movement of its own in the app (work.yaml `intro:
+    {id, title, last}`: up to the printed measure `last`): the piano's introduction before the
+    choir comes in, which a rehearsal starts after. The score stays one file; it is cut in two
+    scores (musicxml_slice.py), each built as a movement. The second keeps the movement's id and
+    says, in `head`, which movement its beginning now is and how long that is: what a device kept
+    about the whole movement (a recording, placed in time) is brought to its new place by the app.
+    -> (the introduction, the rest, the printed number of the rest's first measure)."""
+    intro = mv["intro"]
+    for k in ("id", "last"):
+        if k not in intro:
+            raise ValueError(f"work.yaml: `intro` of {mv.get('id', mv['file'])} needs `{k}`")
+    last = int(intro["last"])
+    head_xml, tail_xml, first = cut_musicxml(read_musicxml(work_dir / mv["file"]), last)
+    plain = {k: v for k, v in mv.items() if k != "intro"}
+    head = build_movement(work_dir, {**plain, "id": intro["id"], "title": intro.get("title", ""),
+                                     "keys": keys_of_part(mv.get("keys"), None, last)},
+                          idx, cfg, out_dir, xml=head_xml)
+    # the tempo word in force at the cut, if the rest does not start with one of its own
+    word = next((t["text"] for t in reversed(head["tempos"]) if t.get("text")), mv.get("tempo"))
+    tail = build_movement(work_dir, {**plain, "keys": keys_of_part(mv.get("keys"), int(first), None), "tempo": word},
+                          idx, cfg, out_dir, xml=tail_xml, seed=2000 + idx)
+    tail["head"] = {"id": head["id"], "ms": end_ms(head_xml)}
+    return head, tail, int(first)
 
 
 FR_STEPS = {"do": 0, "ré": 2, "re": 2, "mi": 4, "fa": 5, "sol": 7, "la": 9, "si": 11}
@@ -649,7 +756,200 @@ def _slow_tremolos(notes, parts: set[str]) -> list[tuple]:
     return found
 
 
-def _merge_ties(notes, tie_prev: dict[str, str] | None = None):
+NUMBERED = re.compile(r"^[A-Z]+\d$")          # S1, S2: a section already on staves of its own
+SOURCE_NAMES = {"S": "Soprano", "A": "Alto", "T": "Tenor", "B": "Bass"}
+
+
+def share_staves(notes, parts, divisi: dict[str, str], mvid: str = "?", solo: dict[str, str] | None = None) -> None:
+    """work.yaml, a movement's `divisi: {A: S}` (17/12/2026): a part with no staff of its own
+    sings on another's, as printed (Berlioz, the people's women: one staff for sopranos and
+    altos; pipeline/cht/compile.py writes it as printed). A part `A` is added with the staves of
+    `S`, its line is that staff. Of the staff's first voice: a chord's top note is S's, the
+    others A's; a single note is sung by both (a second note on the same head, A's). Its other
+    voices stay S's (Teresa). Before the ties are merged (each printed event on its own). The
+    two parts sound as when the staff was split; the line shows the printed staff, the notes
+    of the other part faded (app/src/ui/Lane.tsx).
+    `solo` (work.yaml `solo: {S: Teresa}`): the other voices of S's staff are a soloist's, a part
+    of their own on that staff (drawn on the line of S, faded; heard as another voice, not in
+    the sopranos' own), named so. (`solo: {S: 1}`, the soloist sung by a half of the section:
+    see mark_halves; nothing here.)"""
+    for src, name in (solo or {}).items():
+        sp = next((p for p in parts if p["id"] == src), None)
+        if sp is None:
+            raise ValueError(f"{mvid}: solo {src}: no part {src}")
+        pid = re.sub(r"\W", "", name)[:12] or name
+        parts.insert(parts.index(sp) + 1, {"id": pid, "name": name, "sourceName": name, "kind": "voice",
+                                           "staves": list(sp["staves"])})
+        for n in notes:
+            if n["part"] == src and n.get("layer", "1") != "1":
+                n["part"] = pid
+    for dst, src in divisi.items():
+        sp = next((p for p in parts if p["id"] == src), None)
+        if sp is None:
+            raise ValueError(f"{mvid}: divisi {dst}={src}: no part {src}")
+        if any(p["id"] == dst for p in parts):
+            raise ValueError(f"{mvid}: divisi {dst}={src}: {dst} has a staff of its own")
+        parts.insert(parts.index(sp) + 1, {"id": dst, "name": PART_NAMES_FR.get(dst, dst),
+                                           "sourceName": SOURCE_NAMES.get(dst, dst), "kind": sp["kind"],
+                                           "staves": list(sp["staves"])})
+        events: dict[object, list] = {}
+        for n in notes:
+            if n["part"] == src and n.get("layer", "1") == "1":
+                events.setdefault(("chord", n["_chord"]) if n.get("_chord") is not None else id(n), []).append(n)
+        for ev in events.values():
+            top = max(x["midi"] for x in ev)
+            if len({x["midi"] for x in ev}) > 1:
+                for x in ev:
+                    if x["midi"] != top:
+                        x["part"] = dst
+            else:
+                for x in ev:
+                    notes.append({**x, "part": dst})
+
+
+def whole_measures(spec, measures, mvid: str = "?") -> dict[str, set[int] | None]:
+    """work.yaml, a movement's `whole`: where sections are left whole (not followed by halves). A
+    list of parts: the whole movement (`[S, T, B]`); or part -> `all`, or the printed measure
+    numbers (`"1-5, 9-13, 49"`). Returns part -> measure indices (None: all of them)."""
+    if not spec:
+        return {}
+    if isinstance(spec, (list, tuple, set, frozenset)):
+        return {p: None for p in spec}
+    index: dict[str, int] = {}
+    for i, m in enumerate(measures):
+        index.setdefault(str(m["n"]), i)
+    out: dict[str, set[int] | None] = {}
+    for part, ms in spec.items():
+        if ms in (None, True, "all"):
+            out[part] = None
+            continue
+        got: set[int] = set()
+        for chunk in str(ms).split(","):
+            a, _, b = chunk.strip().partition("-")
+            if not a:
+                continue
+            for k in range(int(a), int(b or a) + 1):
+                if str(k) not in index:
+                    raise ValueError(f"{mvid}: whole, {part}: no measure {k} in this movement")
+                got.add(index[str(k)])
+        out[part] = got
+    return out
+
+
+def _left_whole(whole: dict[str, set[int] | None], part: str, m: int) -> bool:
+    return part in whole and (whole[part] is None or m in whole[part])
+
+
+def mark_halves(notes, voices, divided: dict[tuple[str, int], set[str]], whole=None, name=str,
+                solo: dict[str, int] | None = None):
+    """The two halves of a section where the score divides it (asked on 17/12/2026: a beginner
+    sees and hears the one note to sing, not a chord). `div` 1 on the notes the upper half sings
+    (« Soprano 1 »), 2 on those of the lower half; none on the notes the whole section sings.
+    - `divided`: the measures where the section's staff has two voices (layers, (part, measure
+      index) -> their numbers): the first voice is the upper half's, the second the lower half's
+      (each with its rests; Traversez m43-44); one head for both, the same length: the whole
+      section (a unison of two lengths is two notes, see build_movement › apart);
+    - a chord elsewhere (one stem): its upper note for the upper half, its lower note for the lower
+      half; a chord of three pitches or more is left to the whole section (none yet);
+    - a note of the whole section still sounding while the section is divided (held over the
+      other notes, or tied into a divided measure): the half that is not singing then, or by
+      pitch if both are.
+    `whole`: where sections are left whole (whole_measures: part -> measure indices, None: all;
+    or a list of parts): two choirs, or a soloist, written on one staff are not a section
+    dividing (Berlioz, the Bateleurs: the sopranos and Teresa; the measures where the bateleurs
+    sing, as all the tenors and basses do; the people's divisi elsewhere are followed by
+    halves). Their notes there get no half, and count for nothing here. A part already one of
+    two staves of a section (`S1`, `S2`) is left as it is (several staves for a section: later).
+    `solo` (work.yaml `solo: {S: 1}`): the other voices of the section's staff are a soloist's,
+    sung by this half of the section; its first voice by the other half (Berlioz, the Bateleurs:
+    Teresa by « Soprano 1 », the people's sopranos by « Soprano 2 », 17/12/2026), whatever lies
+    above. Elsewhere the whole section sings.
+    Printed (`name`: a measure index's printed number): where a voice of the staff only rests (its
+    half silent), where the second voice lies above the first (halves swapped?), where a note tied
+    on leaves the other half without a note in a measure sung by all (not handled: say it).
+    Returns {part: (divided notes, first measure index, last measure index)}."""
+    out = {}
+    solo = solo or {}
+    if whole is None:
+        whole = {}
+    elif not isinstance(whole, dict):
+        whole = {p: None for p in whole}
+    for part in voices:
+        left = whole.get(part, set())
+        if left is None or NUMBERED.match(part):
+            continue
+        ns = [n for n in notes if n["part"] == part and n["m"] not in left]
+        divided = {k: v for k, v in divided.items() if not (k[0] == part and k[1] in left)}
+
+        def half_of(layer, lay, part=part):
+            # the half singing this voice of the staff in a divided measure
+            if part in solo:
+                return solo[part] if layer != "1" else 3 - solo[part]
+            return 1 if layer == min(lay, key=int) else 2
+
+        for n in ns:
+            lay = divided.get((part, n["m"]))
+            if lay and not n.get("_unison"):
+                n["div"] = half_of(n["layer"], lay)
+        chords: dict[int, list] = {}
+        for n in ns:
+            if "div" not in n and n.get("_chord") is not None:
+                chords.setdefault(n["_chord"], []).append(n)
+        for g in chords.values():
+            pitches = sorted({x["midi"] for x in g})
+            if len(pitches) == 2:
+                for x in g:
+                    x["div"] = 1 if x["midi"] == pitches[-1] else 2
+            elif len(pitches) > 2:
+                print(f"  {part}: {len(pitches)} notes at once (measure index {g[0]['m']}): sung by the whole section")
+        split = [x for x in ns if x.get("div")]
+        for n in ns:
+            if n.get("div") or n.get("_unison"):
+                continue
+            over = [o for o in split if o["t"] < n["t"] + n["d"] and n["t"] < o["t"] + o["d"] and o["midi"] != n["midi"]]
+            if not over:
+                continue
+            busy = {o["div"] for o in over}
+            if busy == {1}:
+                n["div"] = 2
+            elif busy == {2}:
+                n["div"] = 1
+            elif n["midi"] > max(o["midi"] for o in over):
+                n["div"] = 1
+            elif n["midi"] < min(o["midi"] for o in over):
+                n["div"] = 2
+        done = [x for x in ns if x.get("div")]
+        for (p, k), lay in sorted(divided.items(), key=lambda kv: kv[0][1]):
+            if p != part:
+                continue
+            first = min(lay, key=int)
+            here = [x for x in ns if x["m"] == k]
+            sings = {v: [x for x in here if x["layer"] == v or x.get("_unison")] for v in lay}  # (a unison: both)
+            silent = [v for v in sorted(lay, key=int) if not sings[v]]
+            if silent and len(silent) < len(lay):
+                print(f"  {part} measure {name(k)}: voice {', '.join(silent)} only rests: half {half_of(silent[0], lay)} silent there")
+            by = {v: [x["midi"] for x in here if x["layer"] == v and not x.get("_unison")] for v in lay}
+            if part not in solo and all(by.values()) and max(by[first]) < min(m for v in lay if v != first for m in by[v]):
+                print(f"  {part} measure {name(k)}: the second voice lies above the first: halves swapped?")
+        for x in done:
+            for k in sorted(set(x.get("_ms", ())) - {x["m"]}):
+                if (part, k) in divided:
+                    continue
+                if not any(o.get("div") not in (None, x["div"]) and (o["m"] == k or k in o.get("_ms", ())) for o in ns):
+                    print(f"  {part} measure {name(k)}: a note of half {x['div']} tied on into a measure sung by all: "
+                          f"half {3 - x['div']} has no note there (write it out, or untie)")
+        if done:
+            out[part] = (len(done), min(x["m"] for x in done), max(x["m"] for x in done))
+            for half in (1, 2):  # what is left for a half to sing should be one note at a time
+                mine = [x for x in ns if x.get("div") in (None, half) and out[part][1] <= x["m"] <= out[part][2]]
+                both = {x["m"] for i, x in enumerate(mine) for y in mine[i + 1:]
+                        if y["t"] < x["t"] + x["d"] and x["t"] < y["t"] + y["d"] and x["midi"] != y["midi"]}
+                if both:
+                    print(f"  {part} {half}: still two notes at once (measure index {sorted(both)})")
+    return out
+
+
+def _merge_ties(notes, tie_prev: dict[str, str] | None = None, apart=None):
     """Fold tie continuations into their start note (sung/played as one sound).
     The chain is followed through the MEI <tie> links when there are some (`tie_prev`: end id ->
     start id): another layer of the same staff re-striking the same pitch in between must not
@@ -675,6 +975,7 @@ def _merge_ties(notes, tie_prev: dict[str, str] | None = None):
             if prev and (prev.get("tie") or linked is prev) and abs(prev["t"] + prev["d"] - n["t"]) < 30:
                 prev["d"] = n["t"] + n["d"] - prev["t"]
                 prev.setdefault("ids", [prev["id"]]).append(n["id"])
+                prev.setdefault("_ms", {prev["m"]}).add(n["m"])  # the measures it sounds in (mark_halves)
                 owner[n["id"]] = prev
                 if not n.get("tie"):
                     prev.pop("tie", None)
@@ -688,28 +989,35 @@ def _merge_ties(notes, tie_prev: dict[str, str] | None = None):
     for n in keep:
         n.pop("cont", None)
         n.pop("tie", None)
-    notes[:] = _merge_unisons(keep)
+    notes[:] = _merge_unisons(keep, apart)
 
 
-def _merge_unisons(notes):
+def _merge_unisons(notes, apart=None):
     """One sound per (part, onset, pitch): two layers of a staff often share a note head.
-    (Verovio's timemap reports such shared notes inconsistently from run to run.)"""
+    (Verovio's timemap reports such shared notes inconsistently from run to run.) `apart(n, b)`:
+    two such notes kept apart (the two halves of a divided section, not for the same length)."""
     best = {}
     order = []
+    kept = []
     for n in notes:
         key = (n["part"], n["t"], n["midi"])
         b = best.get(key)
+        if b is not None and apart is not None and apart(n, b):
+            kept.append(n)
+            continue
         if b is None:
             best[key] = n
             order.append(key)
             continue
         keep, drop = (n, b) if n["d"] > b["d"] else (b, n)
+        if keep.get("layer") != drop.get("layer"):
+            keep["_unison"] = True  # one head for the two voices of a staff: sung by both (mark_halves)
         keep.setdefault("ids", [keep["id"]])
         for i in drop.get("ids", [drop["id"]]):
             if i not in keep["ids"]:
                 keep["ids"].append(i)
         best[key] = keep
-    return [best[k] for k in order]
+    return [best[k] for k in order] + kept
 
 
 # MEI elements whose text is shown: whitespace inside them is never touched
@@ -768,13 +1076,19 @@ def build(work_dir: Path, out_dir: Path | None = None) -> Path:
     for old in out_dir.glob("*.mei"):
         old.unlink()
     movements = []
-    by_number = {}  # movement number in work.yaml (1-based) -> pack movement id
+    # movement number in work.yaml (1-based) -> pack movement id of its printed measure n
+    by_number = {}
     for i, mv in enumerate(cfg["movements"]):
         if not (work_dir / mv["file"]).exists():   # draft work.yaml: movement not compiled yet
             print(f"skip {work_dir.name}/{mv['file']}: not found")
             continue
+        if mv.get("intro"):
+            head, tail, first = build_cut(work_dir, mv, i, cfg, out_dir)
+            movements += [head, tail]
+            by_number[i + 1] = lambda n, head=head["id"], tail=tail["id"], first=first: head if n < first else tail
+            continue
         movements.append(build_movement(work_dir, mv, i, cfg, out_dir))
-        by_number[i + 1] = movements[-1]["id"]
+        by_number[i + 1] = lambda n, id=movements[-1]["id"]: id
     pages = []
     pages_dir = work_dir / "pages"
     if (pages_dir / "pages.json").exists():
@@ -782,14 +1096,31 @@ def build(work_dir: Path, out_dir: Path | None = None) -> Path:
         (out_dir / "pages").mkdir(exist_ok=True)
         for old in (out_dir / "pages").glob("*.webp"):
             old.unlink()
-        for pg in json.loads((pages_dir / "pages.json").read_text(encoding="utf-8")):
+        listed = json.loads((pages_dir / "pages.json").read_text(encoding="utf-8"))
+        # movements sung in another order than printed: their pages in that order, a page given
+        # again for each pass that sings on it, marked (pipeline/pass_pages.py)
+        orders = {i + 1: o for i, mv in enumerate(cfg["movements"]) if i + 1 in by_number and (o := load_order(mv))}
+        if orders:
+            from pass_pages import pages_in_order
+            listed = pages_in_order(listed, orders)
+        for pg in listed:
             for m in pg["measures"]:
-                m["mv"] = by_number.get(m["mv"])
+                m["mv"] = by_number[m["mv"]](m["n"]) if m["mv"] in by_number else None
             pg["measures"] = [m for m in pg["measures"] if m["mv"]]
+            mark = pg.pop("_mark", None)
+            pg.pop("cropped", None)
             if not pg["measures"]:   # page of a movement not compiled yet
                 continue
-            shutil.copy2(pages_dir / pg["img"], out_dir / "pages" / pg["img"])
-            pg["img"] = "pages/" + pg["img"]
+            if mark and (mark["veil"] or mark["label"]):
+                from pass_pages import draw_marks, marked_name, moved_down
+                name = marked_name(pg["img"], mark["pass"])
+                band = draw_marks(pages_dir / pg["img"], out_dir / "pages" / name, pg["systems"], mark["veil"], mark["label"])
+                if band:
+                    pg = moved_down(pg, band)
+            else:
+                name = pg["img"]
+                shutil.copy2(pages_dir / name, out_dir / "pages" / name)
+            pg["img"] = "pages/" + name
             pages.append(pg)
     pack = {
         "version": PACK_VERSION,
@@ -801,6 +1132,13 @@ def build(work_dir: Path, out_dir: Path | None = None) -> Path:
         "movements": movements,
         "pages": pages,
     }
+    # the movement a work is opened at, when it is not its first (its piano introduction is)
+    if cfg.get("defaultMovement"):
+        if cfg["defaultMovement"] not in [m["id"] for m in movements]:
+            raise ValueError(f"work.yaml: defaultMovement {cfg['defaultMovement']!r} is not a movement of the work")
+        pack["defaultMovement"] = cfg["defaultMovement"]
+    if any("head" in m for m in movements):
+        pack["app"] = APP_CUT
     # the work's information sheet (structure, text and translation), shown by the app
     fiche = work_dir / "fiche.md"
     if fiche.exists():

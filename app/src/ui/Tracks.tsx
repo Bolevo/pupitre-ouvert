@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { INSTRUMENTS, type InstId } from '../audio/instruments';
 import type { Movement, Part } from '../pack/types';
-import { audibleParts, followPart, lyricVerses, resetSettings, movement, myPart, playing, position, prefs, setLang, setPrefs, setTrack, trackOf, tracksOpen, unmuteAll } from '../state';
+import { audibleParts, followPart, lyricVerses, resetSettings, movement, myHalf, myPart, playing, position, prefs, setGuidesOn, setLang, setPrefs, setTrack, trackOf, tracksOpen, unmuteAll, voiceName } from '../state';
 import { Icon } from './Icon';
 import { setRecOn } from '../rec';
 import { ticker } from './timing';
@@ -20,7 +20,8 @@ export function Tracks({ onClose }: { onClose?: () => void }) {
   const me = myPart.value;
   const meters = useRef(new Map<string, HTMLSpanElement>());
   const [confirmReset, setConfirmReset] = useState(false);
-  const byPart = useMemo(() => (mv ? notesByPart(mv) : new Map()), [mv]);
+  const half = myHalf.value;
+  const byPart = useMemo(() => (mv ? notesByPart(mv, me, half) : new Map()), [mv, me, half]);
   const version = useMemo(appVersion, []);
   // light a part's meter while it sings
   useEffect(() => {
@@ -77,15 +78,16 @@ export function Tracks({ onClose }: { onClose?: () => void }) {
       <div class="track-rows" role="list">
         {mv.parts.map((p) => {
           const trk = trackOf(p);
-          const name = partLabel(p.name);
           const isMe = p.id === me;
           const audible = heard.has(p.id);
+          // my section's row: its notes are mine, with my half where the work divides it
+          const name = isMe ? voiceName(p, half) : partLabel(p.name);
           return (
             <div role="listitem" class={`track ${isMe ? 'me' : ''} ${audible ? '' : 'silent'}`} key={p.id}>
               <button
                 class="t-eye"
                 aria-pressed={isMe}
-                title={isMe ? tt('{name} est affiché en grand en bas', { name }) : tt('Afficher {name} en grand en bas', { name })}
+                title={isMe ? tt('{name} est affiché en grand en bas', { name }) : tt('Afficher {name} en grand en bas', { name: partLabel(p.name) })}
                 aria-label={tt('Suivre {name}', { name })}
                 onClick={() => follow(p)}
               >
@@ -181,6 +183,16 @@ export function Tracks({ onClose }: { onClose?: () => void }) {
           <span class="sw" aria-hidden="true" />
           {tt('Enregistrer ma voix')}
         </button>
+        <button
+          class={`tracks-rec tracks-guides ${prefs.value.guides ? 'on' : ''}`}
+          role="switch"
+          aria-checked={!!prefs.value.guides}
+          title={tt('Avant mes entrées après un silence d’au moins une mesure : montre et fait entendre dans ma voix la note sur laquelle j’entre, là où une autre voix ou l’accompagnement la donne')}
+          onClick={() => setGuidesOn(!prefs.value.guides)}
+        >
+          <span class="sw" aria-hidden="true" />
+          {tt('Repères d’entrée')}
+        </button>
         {/* the language of the app: each named in itself, so that it can be found in the other one */}
         <div class="seg small tracks-lang" role="radiogroup" aria-label="Langue · Language" title="Langue · Language">
           {LANGS.map(([id, label]) => (
@@ -207,9 +219,12 @@ export function Tracks({ onClose }: { onClose?: () => void }) {
 
 type Span = { t: number; d: number };
 
-function notesByPart(mv: Movement): Map<string, Span[]> {
+/** The notes of each part, for its row's light; mine without the other half's (where my section
+ *  divides: they are not mine). */
+function notesByPart(mv: Movement, me: string, half: 1 | 2 | null): Map<string, Span[]> {
   const m = new Map<string, Span[]>();
   for (const n of mv.notes) {
+    if (half && n.part === me && n.div && n.div !== half) continue;
     let a = m.get(n.part);
     if (!a) m.set(n.part, (a = []));
     a.push({ t: n.t, d: n.d });

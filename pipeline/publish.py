@@ -9,7 +9,9 @@ with the app (the example). `--builtin` does the same for the works named.
 
 The archive packs/<work>.zip is what a singer adds in the app (list of works -> « Ajouter une
 partition (.zip) »). Its content is specified in docs/ARCHIVE.md and checked here with
-pipeline/check_pack.py: the last line printed for each work is its verdict.
+pipeline/check_pack.py: the last line printed for each work is its verdict. It is about the file:
+the app can open it. `REVIEW` lines before it name the pages whose notes were not checked against
+the print, or do not agree with it (pipeline/proofread.py).
 
 The archive also carries, under source/, what it was made from (work.yaml, the transcription,
 the MusicXML, the tables): pipeline/reopen.py makes a work folder of it again, to correct it.
@@ -26,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).parent))
 import check_pack  # noqa: E402
+import proofread  # noqa: E402
 from build_pack import build  # noqa: E402
 
 
@@ -39,6 +42,11 @@ def sources(wd: Path) -> list[Path]:
     files += [wd / mv["file"] for mv in cfg.get("movements") or [] if mv.get("file")]
     files += [wd / "pages" / "pages.json", wd / "pages" / "staves.json"]
     files += [wd / "work" / f"{n}.tsv" for n in ("pages", "measures", "bars")]
+    if any(mv.get("order") for mv in cfg.get("movements") or []) and (wd / "pages" / "pages.json").is_file():
+        # a movement sung in another order than printed (docs/CHT_FORMAT.md, « Ordre chanté »): the
+        # archive shows its pages marked, once per pass; the pages as printed are kept beside them
+        listed = json.loads((wd / "pages" / "pages.json").read_text(encoding="utf-8"))
+        files += [wd / "pages" / pg["img"] for pg in listed]
     seen: list[Path] = []
     for f in files:
         if f.is_file() and f not in seen:
@@ -95,6 +103,8 @@ def main() -> int:
             # title and composer: the app lists the works without downloading every pack.json
             index.append({"id": pack["id"], "dir": w, "title": pack["title"], "composer": pack["composer"]})
         print(f"{w}: {len(pack['movements'])} movement(s) -> packs/{w}.zip ({archive.stat().st_size / 1e6:.1f} MB)")
+        for line in proofread.left(wd):          # the notes, as far as they can be counted (OK is about the file)
+            print(f"REVIEW  {line}")
         failed |= check_pack.main([str(archive)]) != 0
     if builtin:
         public.mkdir(parents=True, exist_ok=True)

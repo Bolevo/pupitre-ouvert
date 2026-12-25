@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clefAt, clefWords, fifthsOf, keyNameAt, pageRanges, shortKeyName, signatureWords, stepTempo, tempoAt } from '../src/score/info';
+import { clefAt, clefWords, fifthsOf, keyNameAt, nearestPage, pageRanges, pageTurns, shortKeyName, signatureWords, stepTempo, tempoAt, turnAt } from '../src/score/info';
 import type { Movement } from '../src/pack/types';
 
 const measures = [0, 2000, 4000, 6400, 8800].map((t, i) => ({ id: `m${i}`, n: String(i + 1), t, q: i * 4, mark: null, tonic: 2, minor: false, fifths: 2, ts: (i < 3 ? [4, 4] : [4, 2]) as [number, number] }));
@@ -50,5 +50,33 @@ describe('score information at a measure', () => {
   });
   it('page ranges', () => {
     expect(pageRanges([4, 5, 6, 9, 20, 21].map((page) => ({ page })))).toBe('4–6, 9, 20–21');
+    expect(pageRanges([262, 263, 264, 262, 263].map((page) => ({ page })))).toBe('262–264');
+  });
+
+  it('a page that comes back (a repeat written out) is found nearest to the page shown', () => {
+    const nums = [255, 262, 263, 264, 262, 263, 265, 262, 263];
+    expect(nearestPage(nums, 262, 0)).toBe(1);
+    expect(nearestPage(nums, 262, 5)).toBe(4);
+    expect(nearestPage(nums, 262, 6)).toBe(7); // as near before as after: forward
+    expect(nearestPage(nums, 264, 8)).toBe(3);
+    expect(nearestPage(nums, 300, 2)).toBe(-1);
+  });
+
+  it('where the pages turn in a movement, a page sung again included, other movements left out', () => {
+    const box = (mv: string, n: number) => ({ mv, n, sys: 0, x0: 0, x1: 1, y0: 0, y1: 1 });
+    const pages = [
+      { page: 10, measures: [box('mvt0', 40), box('mvt1', 1), box('mvt1', 2)] }, // the end of the movement before
+      { page: 11, measures: [box('mvt1', 3), box('mvt1', 4)] },
+      { page: 12, measures: [box('mvt2', 1)] },
+      { page: 10, measures: [box('mvt1', 5)] }, // sung again (the repeat written out)
+    ];
+    const turns = pageTurns(pages, mv);
+    expect(turns).toEqual([
+      { k: 0, i: 0, page: 10 },
+      { k: 1, i: 2, page: 11 },
+      { k: 3, i: 4, page: 10 },
+    ]);
+    expect([0, 1, 2, 3, 4].map((i) => turnAt(turns, i))).toEqual([0, 0, 1, 1, 2]);
+    expect(pageTurns([{ page: 12, measures: [box('mvt2', 1)] }], mv)).toEqual([]);
   });
 });

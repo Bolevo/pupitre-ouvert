@@ -33,6 +33,12 @@ describe('migratePrefs', () => {
     expect(p).toMatchObject({ rate: 1, laneSize: 1, lyrics: 'auto', tracks: {} });
     expect(migratePrefs({})).toMatchObject({ work: null, mv: null, part: 'T' });
   });
+  it('« Repères d’entrée »: off unless turned on; a damaged value is off', () => {
+    expect(migratePrefs({}).guides).toBeUndefined();
+    expect(migratePrefs({ guides: true }).guides).toBe(true);
+    expect(migratePrefs({ guides: false }).guides).toBe(false);
+    expect(migratePrefs({ guides: 'yes' }).guides).toBeUndefined();
+  });
   it('other damaged values', () => {
     expect(migratePrefs(undefined).tracks).toEqual({});
     expect(migratePrefs({ tracks: null }).tracks).toEqual({});

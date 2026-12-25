@@ -3,7 +3,7 @@
 // 0.5-0.7 s of main thread on a phone. Also usable in place (tests, no Worker).
 import { set } from './db';
 import { unzipSync, strFromU8 } from 'fflate';
-import { PACK_MAJOR, type Pack } from './types';
+import { APP_LEVEL, PACK_MAJOR, type Pack } from './types';
 import { problems } from './validate';
 import { tt } from '../i18n';
 
@@ -65,6 +65,9 @@ export function unpackZip(zip: Uint8Array): StoredPack {
     throw new Error(tt('pack.json est illisible (JSON incorrect).'));
   }
   delete texts['pack.json'];
+  // made by a kit newer than the app on this device, which brings itself up to date when it is
+  // opened again. Asked of an archive being added only: a work already on the device always opens.
+  if (Number(pack?.app) > APP_LEVEL) throw new Error(tt('Cette partition demande une version plus récente de l’app : fermez-la puis rouvrez-la.'));
   const wrong = problems(pack, texts, Object.keys(blobs));
   if (wrong.length) throw new Error(wrong.length === 1 ? wrong[0] : `${tt('L’archive est à corriger :')}\n${wrong.map((w) => `• ${w}`).join('\n')}`);
   return Object.keys(source).length ? { pack, texts, blobs, source } : { pack, texts, blobs };

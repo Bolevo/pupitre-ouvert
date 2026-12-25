@@ -339,3 +339,184 @@ def test_a_movement_ends_with_its_last_measure_even_when_the_voices_are_silent_t
     import check_pack
     errors, _warnings, _info = check_pack.check(check_pack.read_archive(out))
     assert errors == []
+
+
+def _n(step, octave, dur, typ, voice=1, chord=False, alter=0, tie=None):
+    a = f"<alter>{alter}</alter>" if alter else ""
+    t = f'<tie type="{tie}"/>' if tie else ""
+    n = f'<notations><tied type="{tie}"/></notations>' if tie else ""
+    return (f'<note>{"<chord/>" if chord else ""}<pitch><step>{step}</step>{a}<octave>{octave}</octave></pitch>'
+            f'<duration>{dur}</duration>{t}<voice>{voice}</voice><type>{typ}</type>{n}</note>')
+
+
+def _rest(dur, typ, voice=1):
+    return f'<note><rest/><duration>{dur}</duration><voice>{voice}</voice><type>{typ}</type></note>'
+
+
+def _divisi_score():
+    """Sopranos: a chord (m1), two voices on the staff with a unison at the end (m2), three
+    notes at once (m3), a note tied from a measure sung by all into a divided one (m4-5).
+    Tenors: a chord in m1, and their staff is listed `whole`."""
+    attrs = '<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>'
+    sop = [
+        _n("E", 5, 1, "quarter") + _n("C", 5, 1, "quarter", chord=True) + _n("G", 4, 1, "quarter") + _n("D", 5, 2, "half"),
+        _n("C", 5, 1, "quarter") + _n("D", 5, 1, "quarter") + _n("E", 5, 2, "half")
+        + '<backup><duration>4</duration></backup>' + _n("A", 4, 2, "half", voice=2) + _n("E", 5, 2, "half", voice=2),
+        _n("C", 5, 4, "whole") + _n("E", 5, 4, "whole", chord=True) + _n("G", 5, 4, "whole", chord=True),
+        _rest(2, "half") + _n("C", 5, 2, "half", tie="start"),
+        _n("C", 5, 2, "half", tie="stop") + _n("D", 5, 2, "half")
+        + '<backup><duration>4</duration></backup>' + _n("A", 4, 4, "whole", voice=2),
+    ]
+    ten = [_n("G", 4, 1, "quarter") + _n("E", 4, 1, "quarter", chord=True) + _rest(3, "half")] + [_rest(4, "whole")] * 4
+    def part(pid, ms):
+        return f'<part id="{pid}">' + "".join(
+            f'<measure number="{i + 1}">{attrs if i == 0 else ""}{m}</measure>' for i, m in enumerate(ms)) + "</part>"
+    return ('<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list>'
+            '<score-part id="P1"><part-name>Soprano</part-name></score-part><score-part id="P2"><part-name>Tenor</part-name></score-part>'
+            f'</part-list>{part("P1", sop)}{part("P2", ten)}</score-partwise>')
+
+
+def test_a_divided_section_gives_each_half_one_note_at_a_time(tmp_path):
+    """17/12/2026: « Soprano 1 » sings the upper note where the sopranos divide, « Soprano 2 » the
+    lower one; the notes sung by all carry no half. A staff listed `whole` is left as it is."""
+    (tmp_path / "work.yaml").write_text(
+        'id: t\ntitle: T\nmovements:\n  - {file: m.musicxml, id: m1, title: M, whole: [T]}\n', encoding="utf-8")
+    (tmp_path / "m.musicxml").write_text(_divisi_score(), encoding="utf-8")
+    out = build(tmp_path, tmp_path / "pack")
+    mv = json.loads((out / "pack.json").read_text(encoding="utf-8"))["movements"][0]
+    sop = [(n["m"], n["midi"], n.get("div")) for n in mv["notes"] if n["part"] == "S"]
+    assert sop == [
+        (0, 76, 1), (0, 72, 2), (0, 67, None), (0, 74, None),          # the chord, then all together
+        (1, 72, 1), (1, 69, 2), (1, 74, 1), (1, 76, None),             # two voices, the unison sung by all
+        (2, 79, None), (2, 76, None), (2, 72, None),                   # three notes at once: left to all
+        (3, 72, 1), (4, 69, 2), (4, 74, 1),                            # the tied note: the upper half's
+    ]
+    assert all("div" not in n for n in mv["notes"] if n["part"] == "T")
+    for half in (1, 2):                                                # never two pitches at once for a half
+        mine = [n for n in mv["notes"] if n["part"] == "S" and n.get("div") in (None, half) and n["m"] != 2]
+        assert not [(a["id"], b["id"]) for i, a in enumerate(mine) for b in mine[i + 1:]
+                    if b["t"] < a["t"] + a["d"] and a["t"] < b["t"] + b["d"] and a["midi"] != b["midi"]]
+
+
+def _two_voices(m1_v1, m1_v2, m2="", parts=(("P1", "Soprano"),)):
+    attrs = '<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>'
+    ms = [m1_v1 + '<backup><duration>4</duration></backup>' + m1_v2] + ([m2] if m2 else [])
+    body = "".join(f'<part id="{pid}">' + "".join(f'<measure number="{i + 1}">{attrs if i == 0 else ""}{m}</measure>' for i, m in enumerate(ms)) + "</part>" for pid, _ in parts)
+    return ('<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list>'
+            + "".join(f'<score-part id="{pid}"><part-name>{nm}</part-name></score-part>' for pid, nm in parts)
+            + f'</part-list>{body}</score-partwise>')
+
+
+def _build_one(tmp_path, xml, extra=""):
+    (tmp_path / "work.yaml").write_text(f'id: t\ntitle: T\nmovements:\n  - {{file: m.musicxml, id: m1, title: M{extra}}}\n', encoding="utf-8")
+    (tmp_path / "m.musicxml").write_text(xml, encoding="utf-8")
+    out = build(tmp_path, tmp_path / "pack")
+    return json.loads((out / "pack.json").read_text(encoding="utf-8"))["movements"][0]
+
+
+def test_a_unison_of_two_lengths_is_a_note_for_each_half(tmp_path):
+    """The two voices start on one pitch, the first holding it longer: each half its own note
+    (merged, Soprano 2 held the first voice's do under its own la)."""
+    mv = _build_one(tmp_path, _two_voices(_n("C", 5, 2, "half") + _n("D", 5, 2, "half"),
+                                          _n("C", 5, 1, "quarter", voice=2) + _n("A", 4, 1, "quarter", voice=2) + _n("B", 4, 2, "half", voice=2)))
+    sop = sorted((n["t"], n["midi"], n["d"] > 600, n.get("div")) for n in mv["notes"])
+    assert [(m, long_, d) for _, m, long_, d in sop] == [(72, False, 2), (72, True, 1), (69, False, 2), (71, True, 2), (74, True, 1)]
+
+
+def test_a_section_already_on_two_staves_is_left_as_it_is(tmp_path, capsys):
+    """« Soprano 1 » and « Soprano 2 » on staves of their own (ids S1, S2): their chords stay
+    chords (several staves for a section: later)."""
+    chord = _n("E", 5, 2, "half") + _n("C", 5, 2, "half", chord=True) + _n("D", 5, 2, "half")
+    xml = _two_voices(chord, _rest(4, "whole", voice=2), parts=(("P1", "Soprano 1"), ("P2", "Soprano 2")))
+    mv = _build_one(tmp_path, xml)
+    assert sorted(p["id"] for p in mv["parts"]) == ["S1", "S2"]
+    assert all("div" not in n for n in mv["notes"])
+
+
+def test_the_build_says_what_it_cannot_divide(tmp_path, capsys):
+    """A second voice that only rests, a second voice above the first, a note of one half tied
+    into a measure sung by all: said at the build."""
+    _build_one(tmp_path, _two_voices(_n("C", 5, 2, "half") + _n("D", 5, 2, "half", tie="start"),
+                                     _n("E", 5, 2, "half", voice=2) + _n("A", 4, 2, "half", voice=2),
+                                     _n("D", 5, 2, "half", tie="stop") + _n("E", 5, 2, "half")))
+    said = capsys.readouterr().out
+    assert "lies above the first" not in said            # (C above A, but E above D: not all of it)
+    assert "tied on into a measure sung by all" in said and "half 2 has no note there" in said
+    _build_one(tmp_path, _two_voices(_n("A", 4, 4, "whole"), _n("E", 5, 4, "whole", voice=2)))
+    assert "the second voice lies above the first" in capsys.readouterr().out
+    _build_one(tmp_path, _two_voices(_n("A", 4, 4, "whole"), _rest(4, "whole", voice=2)))
+    assert "voice 2 only rests: half 2 silent there" in capsys.readouterr().out
+
+
+def test_whole_in_some_measures_only(tmp_path):
+    """work.yaml `whole`, part -> printed measures (Berlioz: where the bateleurs sing, all the
+    tenors as before; the people's divisi elsewhere by halves), or `all`."""
+    (tmp_path / "work.yaml").write_text(
+        'id: t\ntitle: T\nmovements:\n  - {file: m.musicxml, id: m1, title: M, whole: {S: "1, 3-4", T: all}}\n', encoding="utf-8")
+    (tmp_path / "m.musicxml").write_text(_divisi_score(), encoding="utf-8")
+    out = build(tmp_path, tmp_path / "pack")
+    mv = json.loads((out / "pack.json").read_text(encoding="utf-8"))["movements"][0]
+    sop = {(n["m"], n["midi"]): n.get("div") for n in mv["notes"] if n["part"] == "S"}
+    assert sop[(0, 76)] is None and sop[(0, 72)] is None          # m1 left whole: the chord as before
+    assert (sop[(1, 72)], sop[(1, 69)]) == (1, 2)                  # m2 divided
+    assert all("div" not in n for n in mv["notes"] if n["part"] == "T")
+    import pytest
+    from build_pack import whole_measures
+    ms = [{"n": str(i)} for i in range(1, 6)]
+    assert whole_measures({"S": "2-3, 5", "B": "all"}, ms) == {"S": {1, 2, 4}, "B": None}
+    assert whole_measures(["S"], ms) == {"S": None}
+    with pytest.raises(ValueError, match="no measure 9"):
+        whole_measures({"T": "8-9"}, ms[:3] + [{"n": "8"}])
+
+
+def test_a_staff_shared_by_two_parts(tmp_path):
+    """work.yaml `divisi: {A: S}` (Berlioz, the people's women): one printed staff; A takes its
+    staves; a chord's top note is S's, the lower A's; a single note both (same head); a tie from a
+    chord into a single note: S holds, A moves to it; the second voice (Teresa) stays S's, or is a
+    part of its own, or is sung by a half of the sopranos."""
+    attrs = '<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>'
+    ms = [
+        _n("C", 5, 2, "half") + _n("A", 4, 2, "half", chord=True) + _n("D", 5, 2, "half"),
+        _n("E", 5, 2, "half", tie="start") + _n("G", 4, 2, "half", chord=True) + _n("E", 5, 2, "half", tie="stop"),
+        _n("F", 5, 4, "whole") + '<backup><duration>4</duration></backup>' + _n("B", 4, 4, "whole", voice=2),
+    ]
+    xml = ('<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list>'
+           '<score-part id="P1"><part-name>Soprano</part-name></score-part></part-list><part id="P1">'
+           + "".join(f'<measure number="{i + 1}">{attrs if i == 0 else ""}{m}</measure>' for i, m in enumerate(ms))
+           + "</part></score-partwise>")
+    mv = _build_one(tmp_path, xml, ", divisi: {A: S}")
+    assert [(p["id"], p["name"], p["staves"]) for p in mv["parts"]] == [("S", "Soprano", [1]), ("A", "Alto", [1])]
+    got = {part: sorted((n["m"], n["midi"], n["d"]) for n in mv["notes"] if n["part"] == part) for part in ("S", "A")}
+    half, whole = got["S"][0][2], got["S"][3][2]                     # (ms, at the score's tempo)
+    assert [(m, midi) for m, midi, _ in got["S"]] == [(0, 72), (0, 74), (1, 76), (2, 71), (2, 77)]
+    assert [(m, midi) for m, midi, _ in got["A"]] == [(0, 69), (0, 74), (1, 67), (1, 76), (2, 77)]  # not si: Teresa's
+    assert got["S"][2][2] == whole and got["A"][3][2] == half          # S holds the tied mi, A takes it up
+    ids = {n["part"]: n["id"] for n in mv["notes"] if n["m"] == 0 and n["midi"] == 74}
+    assert ids["S"] == ids["A"]                                       # one head, sung by both
+    # the second voice a soloist's (`solo: {S: Teresa}`): a part of its own on the staff
+    mv = _build_one(tmp_path, xml, ", divisi: {A: S}, solo: {S: Teresa}")
+    assert [(p["id"], p["staves"]) for p in mv["parts"]] == [("S", [1]), ("A", [1]), ("Teresa", [1])]
+    assert [(n["m"], n["midi"]) for n in mv["notes"] if n["part"] == "Teresa"] == [(2, 71)]
+    assert 71 not in {n["midi"] for n in mv["notes"] if n["part"] in ("S", "A")}
+    assert not any(n.get("div") for n in mv["notes"])                 # (S no longer two voices)
+    # or sung by a half of the section (`solo: {S: 1}`: Teresa by « Soprano 1 »), the staff's first
+    # voice by the other half, whatever lies above; no part of its own; A as before
+    mv = _build_one(tmp_path, xml, ", divisi: {A: S}, solo: {S: 1}")
+    assert [(p["id"], p["staves"]) for p in mv["parts"]] == [("S", [1]), ("A", [1])]
+    assert sorted((n["m"], n["midi"], n.get("div")) for n in mv["notes"] if n["part"] == "S") == [
+        (0, 72, None), (0, 74, None), (1, 76, None), (2, 71, 1), (2, 77, 2)]
+    assert not any(n.get("div") for n in mv["notes"] if n["part"] == "A")
+    import pytest
+    with pytest.raises(ValueError, match="a half is 1 or 2"):
+        _build_one(tmp_path, xml, ", divisi: {A: S}, solo: {S: 3}")
+
+
+def test_double_stops_are_not_the_halves_of_a_section(tmp_path):
+    """Instruments alone: a violin's two notes at once stay its own (no « Violin 1 », « Violin 2 »);
+    a staff of voices under another name divides when it has words."""
+    chord = _n("E", 5, 2, "half") + _n("C", 5, 2, "half", chord=True) + _n("D", 5, 2, "half")
+    mv = _build_one(tmp_path, _two_voices(chord, _n("A", 4, 4, "whole", voice=2), parts=(("P1", "Violin"),)))
+    assert mv["notes"] and all("div" not in n for n in mv["notes"])
+    words = chord.replace("</note>", '<lyric number="1"><syllabic>single</syllabic><text>ah</text></lyric></note>', 1)
+    mv = _build_one(tmp_path, _two_voices(words, _n("A", 4, 4, "whole", voice=2), parts=(("P1", "Women"),)))
+    assert {n.get("div") for n in mv["notes"]} == {1, 2}

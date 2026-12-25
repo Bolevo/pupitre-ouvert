@@ -7,6 +7,34 @@ export interface EngineNote {
   midi: number;
   part: string;
   sp?: string; // spelled French name ('fas' = fa sharp), for the note-naming voice
+  /** The half of a divided section that sings it (the pack's `div`): 1 upper, 2 lower; absent:
+   *  the whole section. */
+  div?: 1 | 2;
+  /** The channel that plays it, when not its part's own: set by routeHalves (the engine). */
+  ch?: string;
+}
+
+/** The channel of the other half of the followed section: its part's id and this. */
+export const OTHER_HALF = '~';
+
+/** The channel that plays a note. */
+export const channelOf = (n: EngineNote): string => n.ch ?? n.part;
+
+/** Where the followed section (`part`) divides, the notes of the half not followed are played on
+ *  their own channel (`part` + OTHER_HALF: one more voice of the choir, a little softer; asked
+ *  on 17/12/2026): the followed half hears one note at a time. Every other note is played on its
+ *  part's channel. Returns whether a note changed channel. */
+export function routeHalves(notes: readonly EngineNote[], part: string | null, half: 1 | 2): boolean {
+  let changed = false;
+  const other = `${part}${OTHER_HALF}`;
+  for (const n of notes) {
+    const ch = part !== null && n.div !== undefined && n.part === part && n.div !== half ? other : undefined;
+    if (n.ch !== ch) {
+      n.ch = ch;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 /** A note handed to the audio clock. */
@@ -27,9 +55,9 @@ export interface PlanInput {
   now: number; // AudioContext time now
   upto: number; // score ms: plan the notes that start before this (horizon, capped at the end)
   end: number; // score ms: end of the movement (notes are cut there)
-  /** "Soutien" on this part: each note sounds only during its second half. */
-  support: (part: string) => boolean;
-  /** "Replay my voice": this part alone until `until`; its notes are heard whole meanwhile. */
+  /** "Soutien" on this channel: each note sounds only during its second half. */
+  support: (channel: string) => boolean;
+  /** "Replay my voice": this channel alone until `until`; its notes are heard whole meanwhile. */
   focus?: { part: string; until: number };
   /** Notes sounding when the plan restarted (speed or Soutien changed while playing), with the
    *  seconds of each already heard at anchor.ctx: they go on from there instead of attacking again. */
@@ -49,7 +77,8 @@ export function planNotes(p: PlanInput): { next: number; plan: PlannedNote[] } {
   for (; i < notes.length && notes[i].t < p.upto; i++) {
     const n = notes[i];
     // Soutien: only the second half of the note (not while "replay my voice" plays it alone)
-    const half = p.support(n.part) && !(focus && focus.part === n.part && n.t < focus.until);
+    const ch = channelOf(n);
+    const half = p.support(ch) && !(focus && focus.part === ch && n.t < focus.until);
     const nt = half ? n.t + n.d / 2 : n.t;
     const startSt = Math.max(nt, a.st);
     const when = a.ctx + (startSt - a.st) / 1000 / rate;

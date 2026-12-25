@@ -1,9 +1,10 @@
-// The page « Créer l'archive » (creer.html, create.html in English): the sentence to give to an AI
+// The page « Créer l'archive » (creer.html, create.html in English): each sentence to give to an AI
 // is copied in one touch.
 const en = document.documentElement.lang === 'en';
-const button = document.getElementById('copier') as HTMLButtonElement | null;
-const phrase = document.getElementById('phrase');
-if (button && phrase) {
+for (const box of document.querySelectorAll('.prompt')) {
+  const button = box.querySelector('button');
+  const phrase = box.querySelector('p');
+  if (!button || !phrase) continue;
   const label = button.textContent;
   button.addEventListener('click', async () => {
     const text = (phrase.textContent ?? '').replace(/\s+/g, ' ').trim();

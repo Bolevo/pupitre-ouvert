@@ -11,7 +11,8 @@ ensemble ou séparément, voir défiler sa ligne, apprendre le texte, s'enregist
 - **L'aide** : <https://bolevo.github.io/pupitre-ouvert/aide.html>
 - **Ajouter votre partition** : il faut en faire une archive `.zip`. Une IA qui exécute du code
   sait le faire à partir de votre PDF ou de vos photos :
-  <https://bolevo.github.io/pupitre-ouvert/creer.html>
+  <https://bolevo.github.io/pupitre-ouvert/creer.html>. Prenez un modèle puissant, avec une réflexion
+  élevée : un modèle rapide fait beaucoup plus de fausses notes.
 
 Vos partitions restent sur votre appareil : rien n'est envoyé. L'app est en français ou en
 anglais (Réglages).

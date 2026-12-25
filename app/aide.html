@@ -105,6 +105,7 @@
           <li><a href="#reglages">Réglages avancés</a></li>
           <li><a href="#tempo">Tempo</a></li>
           <li><a href="#metronome">Métronome, fin</a></li>
+          <li><a href="#reperes">Repères d’entrée</a></li>
           <li><a href="#texte">Apprendre le texte</a></li>
           <li><a href="#enregistrer">Enregistrer ma voix</a></li>
           <li><a href="#casque">Casque</a></li>
@@ -154,8 +155,8 @@
                   Pupitre Ouvert. Elle suit la lecture ; la mesure jouée s’allume, votre portée y est en bleu.
                 </p>
                 <p>
-                  En bas, la <b>ligne de ma voix</b> montre votre partie seule, en grand, avec le texte. Elle défile sous un trait fixe et la note
-                  chantée s’allume en orange. Cette ligne, et la musique que l’on entend, viennent d’une transcription numérique de la partition
+                  En bas, la <b>ligne de ma voix</b> montre votre partie seule, en grand, avec le texte. Elle défile sous un trait fixe ; la note
+                  chantée s’allume en orange, et sa syllabe aussi, tant qu’elle est tenue. Cette ligne, et la musique que l’on entend, viennent d’une transcription numérique de la partition
                   (au format MusicXML) : une erreur de note a pu s’y glisser. En cas de doute, la partition papier fait foi
                   (voir <a href="#corriger">Corriger une partition</a>).
                 </p>
@@ -266,8 +267,8 @@
               <h4>Obtenir l’archive de votre partition</h4>
               <p>
                 L’archive réunit les pages numérisées de votre partition et leur transcription. Une intelligence artificielle qui sait exécuter du
-                code (Claude, ChatGPT…) peut la fabriquer à partir de votre PDF ou de vos photos, en suivant la méthode publiée avec Pupitre
-                Ouvert.
+                code (Claude, ChatGPT…) peut la fabriquer à partir de votre PDF ou de vos photos. Prenez son modèle <b>le plus puissant</b>, avec
+                un <b>effort de réflexion élevé</b> : les modèles rapides font beaucoup plus de fausses notes.
               </p>
               <p><a class="open-app" href="./creer.html">Créer l’archive de ma partition</a></p>
             </div>
@@ -344,7 +345,7 @@
             <figure class="map-figure">
               <div class="phone pinned">
                 <img src="./src/aide/img/hero.webp" width="360" height="780" alt="L’écran de Pupitre Ouvert sur un téléphone, avec ses zones repérées par des lettres" loading="lazy" />
-                <span class="pin" style="left: 36.4%; top: 1%">A</span>
+                <span class="pin" style="left: 55.3%; top: 1%">A</span>
                 <span class="pin" style="left: 96%; top: 1%">B</span>
                 <span class="pin" style="left: 13.9%; top: 7%">C</span>
                 <span class="pin" style="left: 57%; top: 7.3%">D</span>
@@ -381,7 +382,8 @@
           </figure>
           <p class="tip">
             Téléphone tourné sur le côté : la barre du bas propose <b>Ligne</b>, <b>Page</b> ou <b>Les deux</b>, pour afficher la ligne de ma
-            voix seule, la page seule, ou les deux côte à côte.
+            voix seule, la page seule, ou les deux côte à côte. En vue Ligne, musique arrêtée, glissez la ligne jusqu’à une mesure : la
+            lecture repart de là. « Mesure suivante » avance d’une mesure, pour suivre une répétition.
           </p>
         </section>
 
@@ -443,6 +445,7 @@
                 <li><b>Tout entendre</b> enlève les solos et les muets ; <b>Réglages par défaut</b> remet aussi les instruments, les volumes, le tempo et l’affichage.</li>
                 <li><b>A A A</b> : la taille de la ligne du bas. <b>Paroles</b> : quel texte afficher, quand l’œuvre en a plusieurs.</li>
                 <li><b>Français / English</b> : la langue de l’app.</li>
+                <li>Deux fonctions s’allument ici, éteintes au départ : <a href="#reperes">Repères d’entrée</a> et <a href="#enregistrer">Enregistrer ma voix</a>.</li>
                 <li>Sur téléphone, c’est aussi là qu’est l’<span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-help" /></svg>Aide</span>.</li>
               </ul>
             </div>
@@ -482,10 +485,65 @@
           <div class="ref-body">
             <ul class="facts">
               <li><span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-metronome" /></svg>Métronome</span> (en haut) : le bouton l’allume ou le coupe. La flèche <span class="ctl icon-only" role="img" aria-label="Flèche"><svg class="ic" aria-hidden="true"><use href="#i-chevron" /></svg></span> choisit ce qu’il bat : les temps de la mesure, le 1er temps seulement, les blanches, les noires ou les croches.</li>
-              <li><b>À la fin du mouvement</b> : <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-stop" /></svg>Arrêt</span>, <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-loop" /></svg>Boucle</span> (le rejouer depuis le début) ou <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-next" /></svg>Enchaîner</span> (passer au suivant). Sur téléphone, ce sont les trois icônes ; une bulle confirme le choix.</li>
+              <li><b>À la fin du mouvement</b> : <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-stop" /></svg>Arrêt</span>, <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-loop" /></svg>Boucle</span> (le rejouer depuis le début) ou <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-next" /></svg>Enchaîner</span> (passer au suivant). Le bouton montre le mode choisi ; touchez-le pour en changer.</li>
             </ul>
             <figure class="shot">
-              <img class="crop" src="./src/aide/img/metro.webp" width="526" height="315" alt="Le menu du métronome ouvert, à côté des boutons Arrêt, Boucle, Enchaîner" loading="lazy" />
+              <img class="crop" src="./src/aide/img/metro.webp" width="358" height="315" alt="Le menu du métronome ouvert, à côté du bouton de la fin du mouvement" loading="lazy" />
+            </figure>
+          </div>
+        </section>
+
+        <section id="reperes" class="block ref">
+          <h3>Repères d’entrée</h3>
+          <div class="ref-body">
+            <div>
+              <p>
+                Après un silence, comment repartir sur la bonne note ? Très souvent, une autre voix ou le piano la donne juste avant. Pupitre Ouvert
+                peut vous montrer où l’écouter. À activer dans les <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-mixer" /></svg>Réglages</span> : « Repères d’entrée ».
+              </p>
+              <ul class="facts">
+                <li><b>Sur la ligne de votre voix</b> : une petite note verte, à la hauteur de la note que vous allez chanter, là où on l’entend. Avec elle, <b>qui la donne</b> (Soprano, Basse, Piano…) et, si la vraie note est plus haut ou plus bas que la vôtre, <b>de combien</b> : « +1 octave », « −2 octaves ».</li>
+                <li><b>Sur la page</b> : une flèche verte <span class="guide-arrow-ic" role="img" aria-label="vers le bas">↓</span> au-dessus de la vraie note, dans la portée de la voix qui la donne.</li>
+                <li><b>À l’écoute</b> : votre voix joue aussi cette note, <b>à sa vraie hauteur</b>, celle de la voix qui la donne, avec votre instrument et votre volume, <b>un temps au plus</b> : juste de quoi prendre le ton. Avec <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-solo" /></svg>Seul</span>, on n’entend qu’elle dans votre silence ; avec <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-speaker-off" /></svg>Muet</span>, elle se tait. L’autre voix la chante toujours, comme d’habitude.</li>
+                <li><b>Quand ?</b> Avant une entrée qui suit au moins une mesure entière de silence. Si vous reprenez sur la note même que vous venez de quitter : seulement après trois mesures de silence.</li>
+                <li>Le repère est cherché dans la mesure de votre entrée et dans celle d’avant. Pour ne pas le confondre avec vos propres notes, il ne sonne ni dans le demi-temps qui suit votre dernière note, ni dans celui qui précède votre entrée. S’il n’y a pas cette note chez les autres, ou seulement en passant, rien n’est affiché.</li>
+              </ul>
+              <p class="tip">Le but est d’apprendre à repérer cette note chez les autres, pour finir par s’en passer : la partition et le son des autres voix ne changent pas.</p>
+            </div>
+            <figure class="shot phone-crop-fig">
+              <svg class="crop guide-fig" viewBox="0 0 360 150" role="img" aria-label="La ligne de ma voix : après un silence, une petite note verte marquée « Soprano, +1 octave », juste avant la note de mon entrée">
+                <rect width="360" height="150" fill="#fcfbf8" />
+                <g fill="#17181b" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="12">
+                  <text x="106" y="42">13</text>
+                  <text x="258" y="42">14</text>
+                </g>
+                <path d="M0 56H360M0 66H360M0 76H360M0 86H360M0 96H360" stroke="#17181b" stroke-width="1" />
+                <path d="M110 56V96M262 56V96" stroke="#17181b" stroke-width="1.5" />
+                <rect x="46" y="66" width="17" height="5.5" fill="#17181b" />
+                <rect x="128" y="70.5" width="17" height="5.5" fill="#17181b" />
+                <g fill="#0a7f6a" stroke="#0a7f6a">
+                  <ellipse cx="180" cy="81" rx="5.8" ry="4.3" transform="rotate(-20 180 81)" stroke="none" />
+                  <path d="M185.3 79.5V55" stroke-width="1.3" fill="none" />
+                  <g stroke="none" font-family="'Atkinson Hyperlegible', system-ui, sans-serif" text-anchor="middle">
+                    <text x="180" y="121" font-size="13" font-weight="700">Soprano</text>
+                    <text x="180" y="135" font-size="11.5">+1 octave</text>
+                  </g>
+                </g>
+                <g fill="#17181b" stroke="#17181b">
+                  <ellipse cx="228" cy="81" rx="6.4" ry="4.8" transform="rotate(-20 228 81)" stroke="none" />
+                  <path d="M233.9 79.5V51" stroke-width="1.3" fill="none" />
+                  <ellipse cx="288" cy="76" rx="6.4" ry="4.8" transform="rotate(-20 288 76)" stroke="none" />
+                  <path d="M282.1 77.5V106" stroke-width="1.3" fill="none" />
+                  <ellipse cx="330" cy="86" rx="6.4" ry="4.8" transform="rotate(-20 330 86)" stroke="none" />
+                  <path d="M335.9 84.5V56" stroke-width="1.3" fill="none" />
+                  <g stroke="none" font-family="Georgia, 'Times New Roman', serif" font-size="15" text-anchor="middle">
+                    <text x="228" y="128">Glo -</text>
+                    <text x="288" y="128">ri -</text>
+                    <text x="330" y="128">a</text>
+                  </g>
+                </g>
+              </svg>
+              <figcaption>Dans mon silence, la note de mon entrée : les sopranos la chantent une octave plus haut, un temps avant moi.</figcaption>
             </figure>
           </div>
         </section>
@@ -541,6 +599,7 @@
           <ul class="facts">
             <li>Le bouton <b>lecture / pause</b> du casque (filaire ou Bluetooth) arrête et relance Pupitre Ouvert, comme une application de musique.</li>
             <li>« Suivant » et « précédent » (souvent un double ou un triple appui) : mouvement suivant, début du mouvement.</li>
+            <li>Téléphone verrouillé : la musique continue, aussi d’un mouvement au suivant. Un appel l’arrête ; elle reprend seule ensuite.</li>
             <li>La notification et l’écran verrouillé montrent le mouvement et une barre de progression ; la faire glisser déplace la musique.</li>
             <li>L’écran reste allumé pendant la répétition.</li>
             <li>Sur iPhone, Pupitre Ouvert sonne même quand l’interrupteur est sur « silencieux ».</li>
@@ -591,6 +650,14 @@
           <details>
             <summary>Comment suivre une autre voix, ou le piano ?</summary>
             <p>Touchez le nom de la voix suivie en haut de la ligne du bas, ou l’<span class="ctl icon-only" role="img" aria-label="L’œil"><svg class="ic" aria-hidden="true"><use href="#i-eye" /></svg></span> d’une autre voix, dans les Réglages.</p>
+          </details>
+          <details>
+            <summary>Soprano 1 ou Soprano 2 ?</summary>
+            <p>Quand une œuvre divise un pupitre (deux notes en même temps), la liste des voix le propose en deux : 1 chante la note du haut, 2 celle du bas. La note de l’autre moitié reste visible dans la ligne, estompée, et se chante avec le chœur. Une archive faite avant décembre 2026 ne le propose pas : elle se joue comme avant.</p>
+          </details>
+          <details>
+            <summary>Il y a beaucoup de fausses notes dans mon archive.</summary>
+            <p>C’est souvent le signe d’une IA trop rapide. Faites relire l’archive par un modèle plus puissant, réflexion élevée : la phrase à lui donner est à la fin de <a href="./creer.html#vous">Créer l’archive de ma partition</a>.</p>
           </details>
           <details>
             <summary>J’ai changé trop de réglages.</summary>

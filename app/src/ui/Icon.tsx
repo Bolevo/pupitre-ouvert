@@ -30,6 +30,7 @@ const P: Record<string, string> = {
   memo: 'M3 6.5h7M14 6.5h7M3 12h4M11 12h10M3 17.5h10M17 17.5h4',
   'mv-prev': 'M6 5v14M19 5L9 12l10 7z',
   'mv-next': 'M18 5v14M5 5l10 7-10 7z',
+  'measure-next': 'M6.5 6l6 6-6 6M17.5 4.5v15',
   // « Enregistrer ma voix »: a stop square, a sound wave (my recorded voice; crossed out: off), more
   stop: 'M6 6h12v12H6z',
   wave: 'M3 12h1.5M7 8.5v7M10.5 5v14M14 8v8M17.5 10v4M21 12h-.5',

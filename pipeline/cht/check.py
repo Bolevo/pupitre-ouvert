@@ -61,10 +61,11 @@ def _fmt(q: Fraction) -> str:
 
 
 def check_pages(pages: list[Page], mtable=None, focus: set[str] | None = None,
-                choir: list[str] | None = None) -> list[Issue]:
+                choir: list[str] | None = None, words: bool = True) -> list[Issue]:
     """`pages`: every page of the work (sorted). Issues are reported only for
     files in `focus` (default: all). `choir`: the vocal staves of the work (work.yaml
-    `staves`; default S A T B): the voices expected in every measure."""
+    `staves`; default S A T B): the voices expected in every measure.
+    `words`: False for a second reading of the notes alone (--notes-only)."""
     issues: list[Issue] = []
 
     def add(level, page, line, mnum, msg):
@@ -132,6 +133,8 @@ def check_pages(pages: list[Page], mtable=None, focus: set[str] | None = None,
             if pg.parts:
                 used = {v for m in pg.measures for v in m.voices}
                 expected = [v for v in CHOIR if v in pg.parts or v in used]
+            # a voice without a staff ('unison B=T', 'divisi A=S') is written only where it is printed
+            expected = [v for v in expected if v not in pg.unison and v not in pg.divisi]
             for m in pg.measures:
                 ctx.apply(m.meta)
                 mdur = ctx.measure_dur(m)
@@ -145,6 +148,15 @@ def check_pages(pages: list[Page], mtable=None, focus: set[str] | None = None,
                     if d != mdur:
                         add("E", pg, m.voice_lines[v], m.number,
                             f"{v}: {_fmt(d)} quarters, measure has {_fmt(mdur)}")
+                for v, evs in m.sung.items():  # what the choir sings instead (compile.sung)
+                    if isinstance(evs, str):
+                        if evs not in m.voices:
+                            add("E", pg, m.sung_lines[v], m.number, f"sung {v}: no '{evs} |' line in this measure")
+                        continue
+                    d = voice_duration(evs, mdur)
+                    if d != mdur:
+                        add("E", pg, m.sung_lines[v], m.number,
+                            f"sung {v}: {_fmt(d)} quarters, measure has {_fmt(mdur)}")
                 for v in expected:
                     if v not in m.voices:
                         add("W", pg, m.line, m.number, f"no '{v} |' line (write R for a rest)")
@@ -183,7 +195,7 @@ def check_pages(pages: list[Page], mtable=None, focus: set[str] | None = None,
                     if last_top is not None:
                         last_tops[v] = last_top
                     open_ties[v] = (pending, tpage, tline, tm)
-                    if v.rstrip("2") in CHOIR:
+                    if words and v.rstrip("2") in CHOIR:
                         for lang in pg.lyric_langs:
                             syl = m.lyrics.get((v, lang))
                             if syl is None:
@@ -222,6 +234,8 @@ def main(argv=None) -> int:
     ap.add_argument("--pages", help="only report these printed pages, e.g. 4-9")
     ap.add_argument("--strict", action="store_true", help="warnings also fail")
     ap.add_argument("-q", "--quiet", action="store_true", help="errors only")
+    ap.add_argument("--notes-only", action="store_true",
+                    help="a second reading of the notes alone (no words, no piano): the words are not required")
     a = ap.parse_args(argv)
     files = [t for t in a.targets if t.suffix == ".cht"]
     work = next((t for t in a.targets if t.is_dir()), None)
@@ -238,7 +252,7 @@ def main(argv=None) -> int:
         focus = {p.path for p in pages if p.page in keep}
     mtable = load_measures(work / "work" / "measures.tsv")
     issues = [i for i in issues if focus is None or str(Path(i.path).resolve()) in focus]
-    issues += check_pages(pages, mtable, focus, workdir.work_staves(work / "work"))
+    issues += check_pages(pages, mtable, focus, workdir.work_staves(work / "work"), words=not a.notes_only)
     cwd = Path.cwd()
     for i in sorted(issues, key=lambda i: (i.path, i.line)):
         if a.quiet and i.level == "W":

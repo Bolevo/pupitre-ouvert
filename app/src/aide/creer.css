@@ -68,6 +68,24 @@ main.creer {
   outline-offset: 2px;
 }
 
+/* which AI to take: two services, two columns */
+.which {
+  max-width: var(--measure);
+  margin: 1rem 0 0.6rem;
+  border-collapse: collapse;
+  font-size: 0.96rem;
+}
+.which th,
+.which td {
+  padding: 0.5rem 0.8rem 0.5rem 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  text-align: left;
+  vertical-align: top;
+}
+.which thead th {
+  font-size: 0.86rem;
+}
+
 /* the method */
 .method h2 + .intro {
   margin-bottom: 0.5rem;

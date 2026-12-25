@@ -15,7 +15,7 @@ export function markAt(mv: Movement, i: number): string | null {
 /** Runs `fn` again after the delay it returns (ms, clamped to 4–250). A timer, not
  *  requestAnimationFrame: a frame loop makes the browser update every animation on the main
  *  thread at each frame, even those it could run on its own (the gliding line). */
-export function ticker(fn: () => number): () => void {
+export function ticker(fn: () => number): (() => void) & { now: () => void } {
   let id = 0;
   let alive = true;
   const run = () => {
@@ -28,8 +28,15 @@ export function ticker(fn: () => number): () => void {
     }
   };
   id = window.setTimeout(run, 0);
-  return () => {
+  const stop = () => {
     alive = false;
     window.clearTimeout(id);
   };
+  /** Look again at once (something changed that the next look should not wait for). */
+  stop.now = () => {
+    if (!alive) return;
+    window.clearTimeout(id);
+    id = window.setTimeout(run, 0);
+  };
+  return stop;
 }

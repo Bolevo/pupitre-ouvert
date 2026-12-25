@@ -36,6 +36,11 @@ const PHONE = `(max-width: 720px), ${SIDEWAYS}, ${TALL}`;
 export const phoneLayout = () => media(PHONE);
 /** Called when the window passes from one layout to the other. */
 export const onLayoutChange = (fn: () => void) => list(PHONE)?.addEventListener('change', fn);
+/** A screen lying down with the phone layout: the bars on one row, three views between them
+ *  (state.ts › sideView; styles.css › phone turned sideways). */
+export const sidewaysScreen = () => media(SIDEWAYS);
+/** Called when the screen is turned (or the window resized) into that layout or out of it. */
+export const onSidewaysChange = (fn: () => void) => list(SIDEWAYS)?.addEventListener('change', fn);
 /** A phone's height lying down (500 px at most): side by side, the page and the line of my
  *  voice are small there (state.ts › sideView). */
 export const lowScreen = () => media(LOW);

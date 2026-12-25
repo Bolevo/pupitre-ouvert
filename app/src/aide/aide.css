@@ -461,6 +461,24 @@ kbd {
 .phone-crop-fig {
   width: min(20rem, 100%);
 }
+/* « Repères d'entrée »: a drawing of the line (the app's paper, its green), the arrow of the pages */
+.guide-fig {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.guide-arrow-ic {
+  color: #0a7f6a;
+  font-weight: 700;
+}
+:root[data-theme='dark'] .guide-arrow-ic {
+  color: #3fc1a6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .guide-arrow-ic {
+    color: #3fc1a6;
+  }
+}
 .stack {
   display: grid;
   gap: 0.9rem;

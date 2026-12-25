@@ -20,6 +20,7 @@ from collections import Counter
 from pathlib import Path
 
 PACK_MAJOR = 1
+APP_LEVEL = 2                  # app/src/pack/types.ts
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 IMAGE_EXT = {"webp", "png", "jpg", "jpeg"}
 XML_ID = re.compile(r'xml:id="([^"]+)"')
@@ -85,6 +86,8 @@ def check(files: dict[str, bytes]) -> tuple[list[str], list[str], list[str]]:
         err("composer must be a string")
     elif not pack.get("composer"):
         warn("composer is empty: the list of works shows the title alone")
+    if "app" in pack and not (isinstance(pack["app"], int) and 1 <= pack["app"] <= APP_LEVEL):
+        err(f"app: {pack['app']!r}: the app of this kit is of level {APP_LEVEL} (leave the field out unless the work needs it)")
     movements = pack.get("movements")
     if not isinstance(movements, list) or not movements:
         return errors + ["movements: the work has no movement"], warnings, info
@@ -116,6 +119,10 @@ def check(files: dict[str, bytes]) -> tuple[list[str], list[str], list[str]]:
             if not re.search(r"<mei[\s>]", mei):
                 err(f"{at}: {mv['mei']} is not an MEI file")
                 mei = None
+        head = mv.get("head")
+        if head is not None and not (isinstance(head, dict) and is_num(head.get("ms")) and head["ms"] > 0
+                                     and any(isinstance(m, dict) and m.get("id") == head.get("id") and m is not mv for m in movements)):
+            err(f"{at}: head must name another movement of the work and how long it lasts (id, ms)")
         dur = mv.get("durationMs")
         if not is_num(dur) or dur <= 0:
             err(f"{at}: durationMs is missing")
@@ -161,7 +168,7 @@ def check(files: dict[str, bytes]) -> tuple[list[str], list[str], list[str]]:
             err(f"{at}: notes is missing")
             continue
         drawn = set(XML_ID.findall(mei)) if mei is not None else None
-        bad = lost = late = 0
+        bad = lost = late = halves = 0
         per_part: Counter = Counter()
         overlaps: Counter = Counter()
         for n in notes:
@@ -170,6 +177,8 @@ def check(files: dict[str, bytes]) -> tuple[list[str], list[str], list[str]]:
                     and is_num(n.get("t")) and is_num(n.get("d")) and n["d"] > 0 and is_num(n.get("midi"))):
                 bad += 1
                 continue
+            if "div" in n and n["div"] not in (1, 2):
+                halves += 1
             per_part[n["part"]] += 1
             if drawn is not None and (n["id"] not in drawn or any(x not in drawn for x in n.get("ids", []))):
                 lost += 1
@@ -181,6 +190,8 @@ def check(files: dict[str, bytes]) -> tuple[list[str], list[str], list[str]]:
             err(f"{at}: {lost} note(s) whose id is not in {mv.get('mei')} (pack.json and the MEI do not go together)")
         if late:
             err(f"{at}: {late} note(s) outside the movement (t < 0 or t + d > durationMs)")
+        if halves:
+            err(f"{at}: {halves} note(s) with a `div` that is neither 1 (upper half of the section) nor 2 (lower half)")
         if not notes:
             warn(f"{at}: no note at all")
         for pid, kind in parts.items():
@@ -191,6 +202,8 @@ def check(files: dict[str, bytes]) -> tuple[list[str], list[str], list[str]]:
             mine = sorted((n for n in notes if isinstance(n, dict) and n.get("part") == pid and is_num(n.get("t")) and is_num(n.get("d"))),
                           key=lambda n: (n["t"], n.get("midi", 0)))
             for a, b in zip(mine, mine[1:]):
+                if a.get("div") and b.get("div") and a["div"] != b["div"]:
+                    continue                    # the two halves of a divided section: each its own notes
                 if b["t"] > a["t"] and b["t"] < a["t"] + a["d"] - 1:
                     overlaps[pid] += 1
             pitches = [n["midi"] for n in mine if is_num(n.get("midi"))]
@@ -204,6 +217,9 @@ def check(files: dict[str, bytes]) -> tuple[list[str], list[str], list[str]]:
         lines = len(mv.get("lyricLines") or [])
         info.append(f"{mv.get('id')}: {mv.get('title')!r}  {len(measures)} measures, {len(notes)} notes, "
                     f"{(dur or 0) / 1000:.0f} s, parts {' '.join(parts)}, {lines} lyric line(s)")
+
+    if "defaultMovement" in pack and pack["defaultMovement"] not in mv_measures:
+        err(f"defaultMovement: {pack['defaultMovement']!r} is not a movement of the work")
 
     pages = pack.get("pages")
     if pages is None:

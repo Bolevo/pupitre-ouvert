@@ -15,7 +15,7 @@ export default function setup() {
   if (!existsSync(EXAMPLE_ZIP)) {
     execFileSync(python, [fileURLToPath(new URL('../../pipeline/publish.py', import.meta.url)), 'locus-iste'], { stdio: ['ignore', 'ignore', 'inherit'] });
   }
-  if (existsSync(`${FIXTURES}/all.zip`)) return;
+  if (existsSync(`${FIXTURES}/divided.zip`)) return;
   const script = fileURLToPath(new URL('../../pipeline/tests/layouts.py', import.meta.url));
   execFileSync(python, [script, FIXTURES], { stdio: ['ignore', 'ignore', 'inherit'] });
 }

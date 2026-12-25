@@ -4,6 +4,7 @@ import { get, set } from '../src/pack/db';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { exportWorkZip, hiddenWorks, importWorkZip, loadLibrary, loadWork, removeWork, shownWorks, type LibraryWork } from '../src/pack/library';
 import { problems } from '../src/pack/validate';
+import { APP_LEVEL, startMovement, type Movement } from '../src/pack/types';
 
 const listWorks = loadLibrary;
 
@@ -94,6 +95,32 @@ describe('importWorkZip', () => {
     const bad = archive({ id: 'incomplete', movements: [movement({ mei: 'absent.mei' })], pages: [{ page: 7, img: 'pages/p007.webp', w: 10, h: 10, systems: [], measures: [] }] });
     await expect(importWorkZip(bad)).rejects.toThrow(/L’archive est à corriger :\n• Mouvement 1 : le fichier absent\.mei n’est pas dans l’archive\.\n• Page 7 : l’image pages\/p007\.webp n’est pas dans l’archive\./);
     expect(await get('pack:incomplete')).toBeUndefined();
+  });
+  it('a work that needs a newer app is refused and nothing is stored; one at this app’s level is taken', async () => {
+    await expect(importWorkZip(archive({ id: 'too-new', app: APP_LEVEL + 1 }))).rejects.toThrow('version plus récente de l’app');
+    expect(await get('pack:too-new')).toBeUndefined();
+    expect((await importWorkZip(archive({ id: 'cut-work', app: APP_LEVEL }))).id).toBe('cut-work');
+  });
+});
+
+describe('startMovement: where a work is opened', () => {
+  const mv = (id: string) => ({ ...pack().movements[0], id }) as unknown as Movement;
+  const cut = { movements: [mv('mvt1-intro'), mv('mvt1'), mv('mvt2')], defaultMovement: 'mvt1' };
+  it('the movement left last time, when the work has it', () => {
+    expect(startMovement(cut, 'mvt2')).toBe('mvt2');
+    expect(startMovement(cut, 'mvt1-intro')).toBe('mvt1-intro'); // also the introduction, if that is where one was
+    expect(startMovement(cut, 'mvt1')).toBe('mvt1');
+  });
+  it('else the one the work names: where the choir comes in, not the piano’s introduction', () => {
+    expect(startMovement(cut)).toBe('mvt1');
+    expect(startMovement(cut, null)).toBe('mvt1');
+    expect(startMovement(cut, 'mvt9')).toBe('mvt1'); // a movement the work no longer has
+  });
+  it('else the first: a work that names none, or one it does not have', () => {
+    expect(startMovement({ movements: cut.movements })).toBe('mvt1-intro');
+    expect(startMovement({ movements: cut.movements, defaultMovement: 'gone' })).toBe('mvt1-intro');
+    expect(startMovement({ movements: cut.movements, defaultMovement: 'gone' }, 'mvt2')).toBe('mvt2');
+    expect(startMovement({ movements: [] })).toBeUndefined();
   });
 });
 

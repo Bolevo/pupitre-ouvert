@@ -14,7 +14,7 @@
   </head>
   <body>
     <!-- The English twin of creer.html (keep the two in step). Two readers: a singer, who needs
-         three steps and a sentence to give to an AI; and that AI, sent here by the sentence: its
+         four steps and a sentence to give to an AI; and that AI, sent here by the sentence: its
          method is the second half of the page, rendered at build time from docs/CREATE.md
          (vite-creer.ts) - one text for the site, the repository and the kit. -->
     <header class="masthead">
@@ -36,7 +36,7 @@
           make it for you, from a PDF or from photos.
         </p>
         <p class="hero-links">
-          <a href="#you">For you: three steps</a>
+          <a href="#you">For you: four steps</a>
           <a href="#method">For the AI: the method</a>
           <a href="./help.html">The app’s help</a>
         </p>
@@ -50,7 +50,7 @@
 
     <main class="creer">
       <section id="you" class="block">
-        <h2>For you: three steps</h2>
+        <h2>For you: four steps</h2>
         <ol class="steps">
           <li class="step no-shot">
             <div class="step-text">
@@ -70,11 +70,25 @@
           </li>
           <li class="step no-shot">
             <div class="step-text">
-              <h3>Hand it to an AI, with this sentence</h3>
+              <h3>Choose your AI well</h3>
               <p>
-                You need an AI that can <b>run code</b> and <b>read images</b> (Claude or ChatGPT, for instance, in their modes that run
-                code). Attach your files and give it:
+                You need an AI that can <b>run code</b> and <b>read images</b>. Reading a score is hard for it: take its <b>most powerful</b>
+                model, with its thinking (or “effort”) set to <b>high</b>, or as high as you are offered. A fast model, or low thinking, gives many more wrong notes.
               </p>
+              <table class="which">
+                <thead><tr><th></th><th>The most powerful</th><th>The fast ones</th></tr></thead>
+                <tbody>
+                  <tr><th>ChatGPT</th><td>Sol, Astra</td><td>Luna, Terra</td></tr>
+                  <tr><th>Claude</th><td>Opus, Fable</td><td>Haiku, Sonnet</td></tr>
+                </tbody>
+              </table>
+              <p class="tip">Names as of December 2026: they change often. You choose them next to the box you write in. Only a fast model? That works too, page by page: see step 3.</p>
+            </div>
+          </li>
+          <li class="step no-shot">
+            <div class="step-text">
+              <h3>Attach your files, and give it a sentence</h3>
+              <p><b>With a powerful model:</b></p>
               <div class="prompt">
                 <p id="phrase">
                   Read the page https://bolevo.github.io/pupitre-ouvert/create.html and follow its method to make, from the score I am
@@ -82,8 +96,18 @@
                 </p>
                 <button type="button" id="copier" class="open-app">Copy the sentence</button>
               </div>
+              <p><b>With a fast or free model</b>, page by page. When it stops, answer “go on”:</p>
+              <div class="prompt">
+                <p id="phrase-etapes">
+                  Read the page https://bolevo.github.io/pupitre-ouvert/create.html and follow its method, working step by step (section
+                  “Setting your pace”), to make, from the score I am attaching, a .zip archive for Pupitre Ouvert. Start with the first page
+                  only: transcribe it system by system on the enlarged pictures, run all the checks, look at every comparison, correct, tell me
+                  what remains doubtful, then stop. I will say “go on” for the rest.
+                </p>
+                <button type="button" class="open-app">Copy the sentence</button>
+              </div>
               <p class="tip">
-                You can ask for the voices first, and the piano afterwards; or only for the pages you need. A fuller archive will replace
+                If it says it cannot download the tools, attach <a href="./kit.zip">this file</a> too. You can ask for the voices first, and the piano afterwards; or only for the pages you need. A fuller archive will replace
                 the first one.
               </p>
             </div>
@@ -99,6 +123,15 @@
                 Then listen, score in hand. An AI makes mistakes: a note, a duration, a syllable. Note the movement, the bar and the voice,
                 and ask it to correct them; the new archive replaces the old one.
               </p>
+              <p><b>A fast model, or many mistakes?</b> Have the archive proofread in a <b>new conversation</b>, by the most powerful model you have. Attach the .zip archive, with this sentence:</p>
+              <div class="prompt">
+                <p id="phrase-relire">
+                  Read the page https://bolevo.github.io/pupitre-ouvert/create.html and follow its section “Proofreading an archive”: compare
+                  the archive I am attaching with its pages, measure by measure, correct the mistakes, and give me back the corrected archive
+                  with the list of changes.
+                </p>
+                <button type="button" class="open-app">Copy the sentence</button>
+              </div>
             </div>
           </li>
         </ol>

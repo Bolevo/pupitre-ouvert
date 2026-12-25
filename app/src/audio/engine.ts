@@ -3,7 +3,7 @@
 
 import { makeSources, type InstId, type Source, type StopNote } from './instruments';
 import { MetronomeVoice, type Click } from './metronome';
-import { planNotes, takesOver, type EngineNote, type PlannedNote, type Sounding as Planned } from './plan';
+import { channelOf, planNotes, routeHalves, takesOver, type EngineNote, type PlannedNote, type Sounding as Planned } from './plan';
 import { planTake, renderSegment, sameRate, type Anchor as TakeAnchor } from './take';
 import { holdAt } from './sfont';
 import { lowerBound } from '../util/search';
@@ -51,6 +51,8 @@ const LOOKAHEAD = 1.0;
 // a hidden page gets one timer tick per second at most: plan further ahead so no note is lost
 const LOOKAHEAD_HIDDEN = 3.0;
 const TICK_MS = 40;
+// the audio clock's heartbeat (s): the notes planned from it too, a page in the background (heartbeat())
+const HEART_S = 0.25;
 // a start asked for (play, a click on the score): headroom so the first notes are not cut
 const START_MARGIN = 0.12;
 // a note's release when the next note of its part starts (time constant, s): a quick legato
@@ -80,6 +82,11 @@ export class Engine {
   private state = new Map<string, ChannelState>();
   readonly sources: Record<InstId, Source>;
   private notes: EngineNote[] = [];
+  private route: { part: string | null; half: 1 | 2 } = { part: null, half: 1 }; // see setRoute
+  // « Repères d'entrée »: a second, short list of notes, played through the channel of the part
+  // they are given to (the followed voice); empty = none. Planned and started like the others.
+  private guides: EngineNote[] = [];
+  private nextGuide = 0;
   private duration = 0;
   rate = 1;
   private anchors: Anchor[] = [];
@@ -90,6 +97,10 @@ export class Engine {
   private stoppers: Sounding[] = [];
   private endAt: number | null = null;
   private endTimer = 0;
+  private endCheck: (() => void) | null = null; // the end of the movement, once it is planned
+  // the audio clock's own heartbeat (see heartbeat())
+  private beat: AudioBufferSourceNode | null = null;
+  private silence: AudioBuffer | null = null;
   private parkedAt = 0;
   // metronome: clicks of the movement (null = off), next one to schedule, those already scheduled
   private clicks: Click[] | null = null;
@@ -107,9 +118,13 @@ export class Engine {
   /** Called when the system took the audio away while playing (call, other app, iOS
    *  "interrupted"): playback has stopped where it was. */
   onInterrupt?: () => void;
+  /** Called when the audio is given back after onInterrupt (the context running again without
+   *  our asking: a call ended, iOS "interrupted" over). */
+  onRestore?: () => void;
+  private interrupted = false; // stopped by onInterrupt; the context not running since
   private holds = 0; // notes held (press and hold) right now
   private idleTimer = 0;
-  private sleeping = false; // suspended by us (idle), not by the system
+  private sleeping = true; // suspended by us (not started yet, or idle), not by the system
   private unusedSince = new Map<InstId, number>();
   private unusedTimer = 0;
 
@@ -125,6 +140,11 @@ export class Engine {
     }
     // 'playback': larger audio buffers, no crackles on phones (the cursor compensates the latency)
     this.ctx = new AudioContext({ latencyHint: 'playback' });
+    // the sound starts with the first sound, not with the page: an installed app may start its
+    // audio by itself (no gesture needed in a web app's scope), and its output then stayed open,
+    // silent, from the opening (12/2026: a Bluetooth speaker kept receiving silence; the audio
+    // thread running while the text or the score is read). resume() wakes it, as after idle.
+    void this.ctx.suspend().catch(() => {});
     const comp = this.ctx.createDynamicsCompressor();
     comp.threshold.value = -12;
     comp.ratio.value = 4;
@@ -166,6 +186,39 @@ export class Engine {
     this.clickNodes = clicks ? this.clickNodes.filter((c) => c.when <= now) : [];
     this.clicks = clicks;
     if (clicks && this.playing) this.nextClick = lowerBound(clicks, this.position(false), byClick);
+  }
+
+  /** The guide notes (score/guides.ts): for the followed voice, the note of its next entry where
+   *  another part has it. Each is a note of the part it names: played by that part's channel, so
+   *  with its instrument and its volume, muted, alone or in « Soutien » as that part is. A list
+   *  apart from the score's notes: set, changed or emptied at once while playing, without a break
+   *  in the music. */
+  setGuides(notes: EngineNote[]) {
+    if (!notes.length && !this.guides.length) return;
+    const old = new Set(this.guides);
+    this.guides = [...notes].sort((a, b) => a.t - b.t);
+    // the pitches they need on their part's instrument, rendered ahead like those of the score
+    // (kept with the others; nothing rendered already is dropped)
+    this.retain(this.needs(), true);
+    for (const part of new Set(this.guides.map((n) => n.part))) {
+      const ch = this.channels.get(part);
+      if (!ch) continue;
+      const l = this.guides.filter((n) => n.part === part);
+      for (const inst of ch.next && ch.next !== ch.inst ? [ch.inst, ch.next] : [ch.inst]) {
+        void this.sources[inst].prepare?.(l.map((n) => Math.round(n.midi)), l.map((n) => n.sp), l.map((n) => n.part))?.catch(() => {});
+      }
+    }
+    if (!this.playing) return;
+    // those of the old list already handed to the audio clock stop; the new ones start from here
+    const now = this.ctx.currentTime;
+    this.stoppers = this.stoppers.filter((s) => {
+      if (!old.has(s.n)) return true;
+      if (s.when > now) s.stop();
+      else s.stop(now, HANDOVER_TAU);
+      return false;
+    });
+    this.nextGuide = startIndexIn(this.guides, this.position(false));
+    this.tick();
   }
 
   /** The recorded voice to play with the music (null: none); takes effect at once while playing. */
@@ -250,10 +303,13 @@ export class Engine {
     // one pass over the notes, grouped by part; the followed part comes first (its pitches are
     // rendered first, also when it shares its instrument with other parts)
     const byPart = new Map<string, EngineNote[]>();
-    for (const n of this.notes) {
-      let l = byPart.get(n.part);
-      if (!l) byPart.set(n.part, (l = []));
-      l.push(n);
+    for (const list of [this.notes, this.guides]) {
+      for (const n of list) {
+        const ch = channelOf(n);
+        let l = byPart.get(ch);
+        if (!l) byPart.set(ch, (l = []));
+        l.push(n);
+      }
     }
     const ids = [...this.channels.keys()].sort((a, b) => (a === first ? -1 : b === first ? 1 : 0));
     const by = new Map<InstId, Needs>();
@@ -329,16 +385,53 @@ export class Engine {
    *  gesture (autoplay rules: ctx.resume() must be called inside the gesture handler). */
   async resume() {
     this.busy();
-    if (this.ctx.state !== 'running') await this.ctx.resume();
-    if (this.ctx.state === 'running') this.sleeping = false;
+    this.interrupted = false; // running again because we ask it: not the system giving it back
+    await this.open();
     this.idleSoon(); // nothing started after all: asleep again later
+  }
+
+  /** Our own suspension counts as much as the state: one just asked for may not be read in the
+   *  state yet (Chrome's asynchronous transitions), and would land after the start. */
+  private async open() {
+    if (!this.sleeping && this.ctx.state === 'running') return;
+    await this.ctx.resume();
+    if (this.ctx.state === 'running') this.sleeping = false;
   }
 
   /** Internal starts (next movement, loop): wake the context if it sleeps (normally it does not,
    *  the music stopped a moment ago). */
   private wake() {
     this.busy();
-    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+    this.interrupted = false;
+    void this.open().catch(() => {});
+  }
+
+  /** `fn` once `s` seconds have passed on the audio clock (a silent sound's end: on time in a page
+   *  whose timers come late, see heartbeat()); never while the audio sleeps. Returns its
+   *  cancellation. */
+  after(s: number, fn: () => void): () => void {
+    this.silence ??= this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.silence;
+    src.connect(this.master);
+    let done = false;
+    const end = () => {
+      if (done) return false;
+      done = true;
+      src.onended = null;
+      src.disconnect();
+      return true;
+    };
+    src.onended = () => end() && fn();
+    src.start(this.ctx.currentTime + s);
+    return () => {
+      if (!end()) return;
+      try {
+        src.stop();
+      } catch {
+        /* nothing to stop */
+      }
+    };
   }
 
   private busy() {
@@ -362,10 +455,15 @@ export class Engine {
   private stateChanged() {
     if (this.ctx.state === 'running') {
       this.sleeping = false;
+      if (this.interrupted) {
+        this.interrupted = false;
+        this.onRestore?.();
+      }
       return;
     }
     if (this.sleeping || !this.playing) return;
     this.stop();
+    this.interrupted = true;
     this.onInterrupt?.();
   }
 
@@ -377,9 +475,15 @@ export class Engine {
     return out + (c.baseLatency || 0);
   }
 
-  setScore(notes: EngineNote[], parts: { id: string; inst: InstId; pan: number }[], durationMs: number, focusPart?: string) {
+  /** A new movement. `focusPart`: the followed part (its pitches are rendered first) and `half`,
+   *  its half where it divides (see setRoute). */
+  setScore(notes: EngineNote[], parts: { id: string; inst: InstId; pan: number }[], durationMs: number, focusPart?: string, half: 1 | 2 = 1) {
     this.stop();
     this.notes = [...notes].sort((a, b) => a.t - b.t);
+    this.route = { part: focusPart ?? null, half };
+    routeHalves(this.notes, this.route.part, half);
+    this.guides = []; // those of the movement left; the new ones are given after (setGuides)
+    this.nextGuide = 0;
     this.duration = durationMs;
     this.parkedAt = 0;
     for (const ch of this.channels.values()) ch.pan.disconnect();
@@ -398,6 +502,20 @@ export class Engine {
     this.prepareAll(focusPart);
   }
 
+  /** The followed section and its half (routeHalves): where it divides, the notes of the other
+   *  half move to its own channel (`part` + OTHER_HALF), or back. While playing, the music goes on
+   *  at once with the new channels (see restart()). */
+  setRoute(part: string | null, half: 1 | 2) {
+    if (this.route.part === part && this.route.half === half) return;
+    this.route = { part, half };
+    if (!routeHalves(this.notes, part, half)) return;
+    // the pitches each instrument now plays: kept, and rendered before they are heard
+    const by = this.needs(part ?? undefined);
+    this.retain(by, true);
+    for (const [inst, l] of by) void this.sources[inst].prepare?.(l.midis, l.names, l.parts);
+    this.restart();
+  }
+
   /** Change a part's instrument. Its notes go on with the old instrument until the new one has
    *  rendered this part's pitches (at most SWITCH_WAIT_MS): a note played before its rendering
    *  would use the raw recording, whose loop clicks (heard when changing the followed voice while
@@ -414,7 +532,7 @@ export class Engine {
     const src = this.sources[inst];
     void src.load().catch(() => {});
     this.retain(this.needs(), true); // the new pitches are wanted from now on (nothing dropped)
-    const mine = this.notes.filter((n) => n.part === part);
+    const mine = [...this.notes, ...this.guides].filter((n) => channelOf(n) === part);
     const ready = src.prepare?.(
       mine.map((n) => Math.round(n.midi)),
       mine.map((n) => n.sp),
@@ -474,6 +592,7 @@ export class Engine {
     // the previous anchor stays for the cursor until `start` (position() of what is heard)
     this.anchors = [prev, { ctx: start, st, rate }];
     this.nextIdx = this.startIndex(st);
+    this.nextGuide = startIndexIn(this.guides, st);
     if (this.clicks) this.nextClick = lowerBound(this.clicks, st, byClick);
     const focus = this.opts.focus;
     if (focus) {
@@ -546,11 +665,37 @@ export class Engine {
     this.anchors = [{ ctx: start, st: fromSt, rate: this.rate }];
     if (opts.focus) this.applyFocus(opts.focus, start, fromSt);
     this.nextIdx = this.startIndex(fromSt);
+    this.nextGuide = startIndexIn(this.guides, fromSt);
     if (this.clicks) this.nextClick = lowerBound(this.clicks, fromSt - 1, byClick);
     this.playing = true;
     this.endAt = null;
     this.tick();
     this.timer = window.setInterval(() => this.tick(), TICK_MS);
+    this.heartbeat();
+  }
+
+  /** While playing, a silent sound ends every HEART_S on the audio clock, and its `ended` event
+   *  plans the next notes as the timer does, and sees the end of the movement. A page in the
+   *  background (a phone locked in a pocket) gets its timers late: once a second, far less often
+   *  on some phones or after some minutes; the audio clock's events come in time (17/12/2026: an
+   *  hour of listening, the phone locked). One at a time; nothing heard. */
+  private heartbeat() {
+    if (!this.playing || this.beat) return;
+    this.silence ??= this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.silence;
+    src.connect(this.master);
+    src.onended = () => {
+      src.disconnect();
+      if (this.beat !== src) return;
+      this.beat = null;
+      if (!this.playing) return;
+      this.tick();
+      this.endCheck?.();
+      this.heartbeat();
+    };
+    src.start(this.ctx.currentTime + HEART_S);
+    this.beat = src;
   }
 
   /** The pitches of the first notes (the first plan, a little more) rendered before the start, so
@@ -558,22 +703,22 @@ export class Engine {
   private readyFrom(st: number) {
     const upto = st + (this.lookahead + 0.5) * 1000 * this.rate;
     const byInst = new Map<InstId, number[]>();
-    for (let i = this.startIndex(st); i < this.notes.length && this.notes[i].t < upto; i++) {
-      const n = this.notes[i];
-      const ch = this.channels.get(n.part);
-      if (!ch || n.t + n.d <= st) continue;
-      const list = byInst.get(ch.inst) ?? [];
-      list.push(n.midi);
-      byInst.set(ch.inst, list);
+    for (const notes of [this.notes, this.guides]) {
+      for (let i = startIndexIn(notes, st); i < notes.length && notes[i].t < upto; i++) {
+        const n = notes[i];
+        const ch = this.channels.get(channelOf(n));
+        if (!ch || n.t + n.d <= st) continue;
+        const list = byInst.get(ch.inst) ?? [];
+        list.push(n.midi);
+        byInst.set(ch.inst, list);
+      }
     }
     for (const [inst, ms] of byInst) this.source(inst).ready?.(ms);
   }
 
   /** First note to schedule from st: includes earlier notes still sounding (ties, held chords). */
   private startIndex(st: number) {
-    let i = lowerBound(this.notes, st, byNote);
-    while (i > 0 && this.notes[i - 1].t > st - 12000) i--;
-    return i; // notes already over are skipped by planNotes()
+    return startIndexIn(this.notes, st);
   }
 
   private tick(joined?: ReadonlyMap<EngineNote, number>) {
@@ -598,6 +743,23 @@ export class Engine {
     });
     this.nextIdx = next;
     for (const p of plan) this.scheduleNote(p);
+    if (this.guides.length) {
+      // the same rules as the notes of their part: Soutien, « réécouter », a restart joined
+      const g = planNotes({
+        notes: this.guides,
+        from: this.nextGuide,
+        anchor: a,
+        rate: this.rate,
+        now,
+        upto,
+        end,
+        support: (part) => !!this.state.get(part)?.support,
+        focus: this.opts.focus,
+        joined,
+      });
+      this.nextGuide = g.next;
+      for (const p of g.plan) this.scheduleNote(p);
+    }
     if (this.clicks) {
       this.clickNodes = this.clickNodes.filter((c) => c.when > now - 0.5);
       while (this.nextClick < this.clicks.length && this.clicks[this.nextClick].st < upto) {
@@ -618,6 +780,7 @@ export class Engine {
         if (!this.playing || this.endAt !== endCtx) return;
         const left = endCtx - this.ctx.currentTime + this.outputLatency;
         if (left > 0.02) {
+          window.clearTimeout(this.endTimer); // (also called by the heartbeat: one timer at a time)
           this.endTimer = window.setTimeout(fire, left * 1000);
           return;
         }
@@ -625,6 +788,7 @@ export class Engine {
         this.parkedAt = end;
         cb?.();
       };
+      this.endCheck = fire;
       this.endTimer = window.setTimeout(fire, Math.max(0, (endCtx - now + this.outputLatency) * 1000));
     }
   }
@@ -635,7 +799,7 @@ export class Engine {
   }
 
   private scheduleNote({ n, when, dur, elapsed }: PlannedNote) {
-    const ch = this.channels.get(n.part);
+    const ch = this.channels.get(channelOf(n));
     if (!ch) return;
     // the note this one takes over from fades out quickly (see takesOver): a legato between the
     // notes of a voice; on the piano, a key struck again (up to 46 sounds at once in the tremolos
@@ -660,6 +824,18 @@ export class Engine {
     this.timer = null;
     window.clearTimeout(this.endTimer);
     this.endTimer = 0;
+    this.endCheck = null;
+    const beat = this.beat;
+    if (beat) {
+      this.beat = null;
+      beat.onended = null;
+      try {
+        beat.stop();
+      } catch {
+        /* not started yet in some browsers' eyes: nothing to stop */
+      }
+      beat.disconnect();
+    }
     if (this.playing && keepPosition && this.anchors.length) this.parkedAt = Math.max(0, Math.min(this.position(true), this.duration));
     this.playing = false;
     this.anchors = [];
@@ -676,13 +852,14 @@ export class Engine {
     this.idleSoon();
   }
 
-  /** Sustained reference note (press-and-hold), outside the mix; returns its release. */
-  holdNote(midi: number, inst: InstId, name?: string, part?: string): () => void {
+  /** Sustained reference note (press-and-hold), outside the mix, starting `delay` s from now (the
+   *  notes of a chord one after the other); returns its release. */
+  holdNote(midi: number, inst: InstId, name?: string, part?: string, delay = 0): () => void {
     this.wake();
     this.holds++;
     const src = this.source(inst);
     void this.sources[inst].load().catch(() => {});
-    const stop = src.play(this.fxBus, midi, this.ctx.currentTime + 0.01, 600, 0.9, 0, name, part);
+    const stop = src.play(this.fxBus, midi, this.ctx.currentTime + 0.01 + delay, 600, 0.9, 0, name, part);
     let done = false;
     return () => {
       if (done) return;
@@ -698,3 +875,11 @@ type Needs = { midis: number[]; names: (string | undefined)[]; parts: string[] }
 
 const byNote = (n: EngineNote) => n.t;
 const byClick = (c: Click) => c.st;
+
+/** In a list of notes sorted by time, the first to look at from the score time st: earlier notes
+ *  may still sound then (ties, held chords). */
+function startIndexIn(notes: readonly EngineNote[], st: number) {
+  let i = lowerBound(notes, st, byNote);
+  while (i > 0 && notes[i - 1].t > st - 12000) i--;
+  return i; // notes already over are skipped by planNotes()
+}

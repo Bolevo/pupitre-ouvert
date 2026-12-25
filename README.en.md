@@ -10,7 +10,8 @@ by one, watch your line scroll, learn the text, record yourself.
   of Schubert's Mass in G, from scanned old editions. In French or in English (Settings).
 - **The help**: <https://bolevo.github.io/pupitre-ouvert/help.html>
 - **Adding your score**: it has to be made into a `.zip` archive. An AI that runs code can do it
-  from your PDF or your photos: <https://bolevo.github.io/pupitre-ouvert/create.html>
+  from your PDF or your photos: <https://bolevo.github.io/pupitre-ouvert/create.html>.
+  Take a powerful model, with high thinking: a fast one gives many more wrong notes.
 
 Your scores stay on your device: nothing is sent.
 

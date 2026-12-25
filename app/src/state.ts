@@ -1,17 +1,19 @@
 // Application state: one screen, a few signals.
-import { computed, effect, signal, untracked } from '@preact/signals';
+import { batch, computed, effect, signal, untracked } from '@preact/signals';
 import { Engine, type ChannelState } from './audio/engine';
+import { OTHER_HALF } from './audio/plan';
 import type { InstId } from './audio/instruments';
 import { clicksFor, type MetroSub } from './audio/metronome';
 import { exportWorkZip, hiddenWorks, importWorkZip, loadLibrary, loadWork, removeWork, shownWorks, withWork, type LibraryWork } from './pack/library';
-import type { LoadedPack, Movement, Part } from './pack/types';
+import { startMovement, type LoadedPack, type Movement, type Part } from './pack/types';
 import { measureIndexAt } from './ui/timing';
 import { canHover, lowScreen, onHoverChange, onLayoutChange, onLowScreenChange, phoneLayout } from './ui/media';
 import { RATE_MAX, RATE_MIN } from './score/info';
+import { guidesOf, type Guide } from './score/guides';
 import { cacheEarlySamples } from './offline';
 import { NS } from './site';
 import { saveBlob } from './util/download';
-import { isLang, lang, tt, type Lang } from './i18n';
+import { isLang, lang, partLabel, tt, type Lang } from './i18n';
 
 export const BASE = import.meta.env.BASE_URL;
 
@@ -25,6 +27,8 @@ interface Prefs {
   work: string | null;
   mv: string | null;
   part: string; // the followed voice (shown in the lane below the pages)
+  // the half followed in each section a work divides (« Soprano 2 »: { S: 2 }); unset: the upper
+  halves?: Record<string, Half>;
   tracks: Record<string, Track>;
   rate: number;
   laneSize: number; // 0 small, 1 medium, 2 large
@@ -46,6 +50,8 @@ interface Prefs {
   firstShown?: string; // the work shown at the arrival that this device has already been shown (FIRST_WORK)
   hidden?: string[]; // the examples hidden on this device (« Mes partitions »): ids of built-in works
   lang?: Lang; // the language of the app (unset: French)
+  // « Repères d'entrée » (off by default): the note of my next entry, where another part has it
+  guides?: boolean;
 }
 export type EndMode = 'stop' | 'loop' | 'next';
 export type SideView = 'line' | 'page' | 'both';
@@ -57,6 +63,10 @@ export function migratePrefs(raw: unknown): Prefs {
   const p: Prefs = { ...DEFAULTS, ...(raw && typeof raw === 'object' ? (raw as Partial<Prefs>) : {}) };
   if (typeof p.tracks !== 'object' || !p.tracks) p.tracks = {};
   p.rate = Math.max(RATE_MIN, Math.min(RATE_MAX, Number(p.rate) || 1)); // the speed control's bounds
+  if (p.halves !== undefined) {
+    const ok = p.halves && typeof p.halves === 'object' ? Object.entries(p.halves).filter(([, h]) => h === 1 || h === 2) : [];
+    p.halves = ok.length ? Object.fromEntries(ok) : undefined;
+  }
   p.laneSize = Math.max(0, Math.min(2, Number.isFinite(Number(p.laneSize)) ? Number(p.laneSize) : DEFAULTS.laneSize));
   // new sounds (10/2026): voices left on the old default "oohs" move to the new default choir
   if ((p.sound ?? 1) < 2) {
@@ -93,6 +103,7 @@ export function migratePrefs(raw: unknown): Prefs {
     p.hidden = Array.isArray(p.hidden) ? [...new Set(p.hidden.filter((id) => typeof id === 'string'))] : [];
     if (!p.hidden.length) delete p.hidden;
   }
+  if (p.guides !== undefined && typeof p.guides !== 'boolean') delete p.guides;
   return p;
 }
 /** The recorded voice's manual offset: −800…+800 ms, by 10 ms (a Bluetooth headset's latency
@@ -209,12 +220,15 @@ export function resetSettings() {
  *  (volumes, solo and mute are kept, except that the new followed part is brought up to its
  *  default level if it was lower, and the part left, if still at the followed voice's default
  *  level, goes back to the level of the others). The piano can be followed too: it keeps its piano. */
-export function followPart(id: string) {
+export function followPart(id: string, half?: Half) {
   const mv = movement.value;
   const before = mv?.parts.find((p) => p.id === myPart.value);
   const mode = before ? myModeOf(trackOf(before)) : 'on';
+  if (half) setPrefs({ halves: { ...prefs.value.halves, [id]: half } });
   setPrefs({ part: id });
-  if (!mv) return;
+  // the other half of the same section: only the notes heard and shown as mine change (see the
+  // route below); the track settings stay as they are
+  if (!mv || before?.id === id) return;
   // "my voice" (heard / alone / support / muted) moves with the followed part; the previous one
   // goes back to normal
   const tracks = { ...prefs.value.tracks };
@@ -320,7 +334,8 @@ export const error = signal<string | null>(null);
 export const movement = computed<Movement | null>(() => {
   const w = work.value;
   if (!w) return null;
-  return w.pack.movements.find((m) => m.id === prefs.value.mv) ?? w.pack.movements[0] ?? null;
+  const id = startMovement(w.pack, prefs.value.mv);
+  return w.pack.movements.find((m) => m.id === id) ?? null;
 });
 
 /** Lyric verses shown in the line (null = all). By default the singable transliteration when there is one. */
@@ -343,6 +358,29 @@ export const myPart = computed(() => {
   // a work without voices (instruments only): its first part
   return (mv.parts.find((p) => p.id === want) ?? voices.find((p) => p.id[0] === want[0]) ?? voices[0] ?? mv.parts[0])?.id ?? want;
 });
+
+/** The half of a divided section: 1 the upper (« Soprano 1 »), 2 the lower. */
+export type Half = 1 | 2;
+/** The sections the work divides somewhere (the pack's `div`, pipeline/build_pack.py mark_halves):
+ *  each of their halves is followed apart, in every movement of the work (17/12/2026). */
+export const dividedParts = computed<ReadonlySet<string>>(() => {
+  const out = new Set<string>();
+  for (const mv of work.value?.pack.movements ?? []) for (const n of mv.notes ?? []) if (n.div) out.add(n.part);
+  return out;
+});
+/** The followed half of the followed section, where the work divides it (null: a whole section,
+ *  as in a work that does not divide it). Unset: the upper half (a choice made before halves
+ *  existed is the section's first half). */
+export const myHalf = computed<Half | null>(() => {
+  const me = myPart.value;
+  if (!dividedParts.value.has(me)) return null;
+  return prefs.value.halves?.[me] === 2 ? 2 : 1;
+});
+/** A section's name with its half: « Soprano 2 », « Ténor ». */
+export function voiceName(p: Part, half: Half | null): string {
+  const name = partLabel(p.name);
+  return half ? `${name} ${half}` : name;
+}
 
 /** The work's information sheet is open (over the pages). */
 export const ficheOpen = signal(false);
@@ -369,6 +407,25 @@ let stopRecordingHook: (() => void) | null = null;
 export function onMove(fn: () => void) {
   stopRecordingHook = fn;
 }
+const NO_GUIDES: Guide[] = [];
+/** « Repères d'entrée »: the guide notes of the followed voice in the current movement
+ *  (score/guides.ts); none while the setting is off (nothing is worked out then), for the
+ *  accompaniment, or if the movement gives nothing to work them out from. */
+export const guides = computed<Guide[]>(() => {
+  const mv = movement.value;
+  if (!prefs.value.guides || !mv) return NO_GUIDES;
+  try {
+    return guidesOf(mv, myPart.value, myHalf.value);
+  } catch (e) {
+    console.warn('guides', e); // an unexpected pack: no guide, and nothing else is disturbed
+    return NO_GUIDES;
+  }
+});
+
+export function setGuidesOn(on: boolean) {
+  setPrefs({ guides: on });
+}
+
 function stopRecording() {
   stopRecordingHook?.();
 }
@@ -383,13 +440,16 @@ let eng: Engine | null = null;
 export function engine(): Engine {
   if (!eng) {
     const e = (eng = new Engine(BASE));
-    // the system took the audio away (a call, another app): stopped where it was, ▶ resumes
+    // the system took the audio away (a call, another app): stopped where it was, ▶ resumes;
+    // when the system gives it back, the music goes on by itself (see systemResumed)
     e.onInterrupt = () => {
       stopRecording();
       cancelNext();
       parked.value = e.position();
       playing.value = false;
+      remember(null);
     };
+    e.onRestore = () => void systemResumed();
     e.setVolume(outGain(), true);
     configure();
     engineHook?.();
@@ -411,15 +471,31 @@ function configure() {
   const mv = movement.value;
   if (!eng || !mv) return;
   configured = mv;
+  const split = splitParts(mv);
   eng.setScore(
-    mv.notes.map((n) => ({ t: n.t, d: n.d, midi: n.midi, part: n.part, sp: n.sp })),
-    mv.parts.map((p) => ({ id: p.id, inst: trackOf(p).inst, pan: PAN[p.id[0]] ?? 0 })),
+    mv.notes.map((n) => ({ t: n.t, d: n.d, midi: n.midi, part: n.part, sp: n.sp, ...(n.div ? { div: n.div } : {}) })),
+    [
+      ...mv.parts.map((p) => ({ id: p.id, inst: trackOf(p).inst, pan: PAN[p.id[0]] ?? 0 })),
+      // where a section divides, the half not followed is sung by the choir's "ah" (routeHalves)
+      ...[...split].map((id) => ({ id: id + OTHER_HALF, inst: 'aahs' as InstId, pan: PAN[id[0]] ?? 0 })),
+    ],
     mv.durationMs,
     myPart.value,
+    myHalf.value ?? 1,
   );
   eng.rate = prefs.value.rate;
   applyMetro();
+  applyGuides();
   applyMix();
+}
+
+/** The guide notes handed to the engine as notes of the followed voice: its channel plays them
+ *  (its instrument, its volume, « Muet », « Seul », « Soutien »). */
+function applyGuides() {
+  const mv = movement.value;
+  if (!eng || !mv || configured !== mv) return; // (a movement not set yet: configure() will)
+  const me = myPart.value;
+  eng.setGuides(guides.value.map((g) => ({ t: g.t, d: g.d, midi: g.midi, part: me, sp: g.note.sp })));
 }
 
 function applyMetro() {
@@ -441,14 +517,37 @@ export function setMetroSub(sub: MetroSub) {
 // a light stereo spread, as a choir stands: sopranos left, basses right
 const PAN: Record<string, number> = { S: -0.3, A: -0.12, T: 0.12, B: 0.3 };
 
+/** The other half of my section (where it divides), against the other voices: a little softer. */
+export const HALF_LEVEL = 0.85;
+
 export function mixFor(mv: Movement, tracks: Record<string, Partial<Track>>): Record<string, ChannelState> {
   const out: Record<string, ChannelState> = {};
+  const others: number[] = [];
+  let othersMuted = true;
   for (const p of mv.parts) {
     const t = { ...defaultTrack(p), ...tracks[p.id] };
     // support is a way of hearing MY voice: never active on another one (no hidden state)
     out[p.id] = { vol: t.vol, mute: t.mute, solo: t.solo, support: !!t.support && p.id === myPart.value };
+    if (p.kind === 'voice' && p.id !== myPart.value) {
+      others.push(t.vol);
+      othersMuted &&= t.mute;
+    }
   }
+  // the other half of my section is one more voice of the choir: heard with the others (my voice
+  // muted: « tout sauf ma voix »), silent when my voice is heard alone (solo) and when they are
+  // all muted, at their level, a little lower (17/12/2026). No setting of its own.
+  const level = HALF_LEVEL * (others.length ? others.reduce((a, b) => a + b, 0) / others.length : VOL_VOICE);
+  const mute = others.length > 0 && othersMuted;
+  for (const id of splitParts(mv)) out[id + OTHER_HALF] = { vol: level, mute, solo: false };
   return out;
+}
+
+const splitCache = new WeakMap<Movement, ReadonlySet<string>>();
+/** The sections this movement divides (notes with a `div`). */
+function splitParts(mv: Movement): ReadonlySet<string> {
+  let s = splitCache.get(mv);
+  if (!s) splitCache.set(mv, (s = new Set((mv.notes ?? []).filter((n) => n.div).map((n) => n.part))));
+  return s;
 }
 
 /** Parts actually heard with the current solo/mute settings. */
@@ -464,24 +563,63 @@ export function applyMix() {
   eng.setMix(mixFor(mv, prefs.value.tracks));
 }
 
+/** The followed section and half to the engine (the notes of the other half on their channel),
+ *  the music going on. */
+function applyRoute() {
+  const mv = movement.value;
+  if (!eng || !mv || configured !== mv) return; // (a movement not set yet: configure() will)
+  applyMix(); // the other half's level is the others' (they changed with the followed voice)
+  eng.setRoute(myPart.value, myHalf.value ?? 1);
+}
+
 /** Plays from `from` (default: where it is parked). A recording in progress stops first, unless
  *  this is the recording's own start (`recording`). */
 /** Run at the very start of play(), still inside the user's gesture (iOS starts media only there). */
 export const playStartHooks = new Set<() => void>();
 
 export async function play(from?: number, recording = false) {
+  interruption = null; // started again: by the user, or by the system's giving the sound back
   for (const h of playStartHooks) h();
   if (!recording) stopRecording();
-  cancelNext();
-  const e = engine();
-  const mv = movement.value;
-  if (!mv) return;
-  if (configured !== mv) configure();
-  await e.resume();
-  let st = from ?? parked.value;
-  if (st >= mv.durationMs - 30) st = 0;
-  e.play(st, { onEnd: movementEnded });
-  playing.value = true;
+  await startEngine((e, mv) => {
+    let st = from ?? parked.value;
+    if (st >= mv.durationMs - 30) st = 0;
+    e.play(st, { onEnd: movementEnded });
+  });
+}
+
+/** A start under way: the audio waking (play() waits for it before starting the engine). */
+const starting = signal(false);
+let startToken = 0;
+/** The music is on, or goes on by itself in a moment: playing, the breath between two movements
+ *  (« Boucle », « Enchaîner »), a start under way (the audio waking, a jump to another movement
+ *  while playing). The media element that holds the media session stays playing all along
+ *  (mediaKeys.ts): on Android, a session paused while the phone is locked loses its standing as
+ *  a music app, and the system stops the page a few seconds after the music started again
+ *  (17/12/2026: « le son s'est arrêté après deux ou trois mesures après passage au mouvement
+ *  suivant », phone locked, every time). */
+export const musicOn = computed(() => playing.value || between.value || starting.value);
+
+/** Starts the engine (`start`) once the audio is awake; not if the music was paused, or started
+ *  from elsewhere, meanwhile. The music counts as on from the call (musicOn). */
+async function startEngine(start: (e: Engine, mv: Movement) => void) {
+  const token = ++startToken;
+  batch(() => {
+    starting.value = true;
+    cancelNext();
+  });
+  try {
+    const e = engine();
+    const mv = movement.value;
+    if (!mv) return;
+    if (configured !== mv) configure();
+    await e.resume();
+    if (token !== startToken) return; // paused, or started again, meanwhile
+    start(e, movement.value ?? mv);
+    playing.value = true;
+  } finally {
+    if (token === startToken) starting.value = false;
+  }
 }
 
 /** The movement has played to its end: stop, play it again, or go on to the next one, after a
@@ -492,26 +630,41 @@ export const between = signal(false); // the pause between two movements (or two
 function cancelNext() {
   window.clearTimeout(nextTimer);
   nextTimer = 0;
+  breathClock?.();
+  breathClock = null;
   between.value = false;
 }
+let breathTo: string | null = null; // during the breath: the movement it leads to
+let breathClock: (() => void) | null = null; // the breath's end on the audio clock (its cancellation)
 function movementEnded() {
   stopRecording(); // a recording ends with its movement (« Boucle », « Enchaîner » go on without it)
-  playing.value = false;
-  parked.value = 0;
   const mode = prefs.value.endMode ?? 'stop';
   const w = work.value;
   const mv = movement.value;
-  if (mode === 'stop' || !w || !mv) return;
-  const list = w.pack.movements;
-  const next = mode === 'loop' ? mv : list[list.findIndex((m) => m.id === mv.id) + 1];
-  if (!next) return; // the last movement: the work is over
-  between.value = true;
-  nextTimer = window.setTimeout(() => {
-    nextTimer = 0;
-    between.value = false;
+  const list = w?.pack.movements ?? [];
+  // the movement to go on with (none: the music stops; after the last one, the work is over)
+  const next = mode === 'stop' || !w || !mv ? undefined : mode === 'loop' ? mv : list[list.findIndex((m) => m.id === mv.id) + 1];
+  // the breath begins as the playing ends: the music stays on (musicOn) from one to the other
+  batch(() => {
+    if (next) {
+      between.value = true;
+      breathTo = next.id;
+    }
+    playing.value = false;
+    parked.value = 0;
+  });
+  if (!next) return;
+  // the breath's end: a page timer, and the audio clock (a phone locked in a pocket gets its
+  // timers late, see engine.ts › heartbeat); the first of the two (play() cancels the other)
+  const go = () => {
+    if (!between.value || breathTo !== next.id) return; // (cancelled meanwhile)
+    // the next movement set up (the engine reconfigured), then started: `between` is over
+    // once the start is under way, without a moment when the music is not on
     if (next.id !== movement.value?.id) setPrefs({ mv: next.id });
     void play(0);
-  }, BREATH_MS);
+  };
+  nextTimer = window.setTimeout(go, BREATH_MS);
+  breathClock = eng?.after(BREATH_MS / 1000, go) ?? null;
 }
 
 export function setEndMode(m: EndMode) {
@@ -520,18 +673,73 @@ export function setEndMode(m: EndMode) {
 
 export function pause() {
   stopRecording();
-  cancelNext();
-  if (!eng) return;
-  if (eng.isPlaying) {
-    eng.stop();
-    parked.value = eng.position();
-  }
-  playing.value = false;
+  startToken++; // a start under way (the audio waking) does not happen
+  batch(() => {
+    cancelNext();
+    starting.value = false;
+    if (eng?.isPlaying) {
+      eng.stop();
+      parked.value = eng.position();
+    }
+    playing.value = false;
+  });
 }
 
 export function toggle() {
-  if (playing.value || between.value) pause();
+  if (musicOn.value) pause();
   else void play();
+}
+
+// ---------- the system taking the sound away, and giving it back ----------
+// A call, a voice message, a navigation voice: Android (and iOS) take the sound from the page,
+// and give it back when they are over. The music then stops where it is, and goes on by itself
+// when the sound comes back (asked on 17/12/2026: an hour of listening, the phone locked in a
+// pocket), as a music app does. Not if the music was moved, started or changed meanwhile, nor
+// after a long while. Headphones unplugged (or a headset lost): the system does not give the
+// sound back, and the music stays paused (it would go on through the loudspeaker).
+/** How long after being stopped the music may go on by itself. */
+export const RESUME_WITHIN_MS = 15 * 60 * 1000;
+let interruption: { work: string; from: string; mv: string; at: number; parked: number; when: number } | null = null;
+/** The music stopped by the system: where it is to go on (`next`: the breath before this movement). */
+function remember(next: string | null) {
+  const w = work.value;
+  const mv = movement.value;
+  interruption = w && mv ? { work: w.pack.id, from: mv.id, mv: next ?? mv.id, at: next ? 0 : parked.value, parked: parked.value, when: Date.now() } : null;
+}
+/** Something done by the user (a note pressed, ↺, ●, another work, headphones plugged or
+ *  unplugged): the music does not go on by itself any more. */
+export function forgetInterruption() {
+  interruption = null;
+}
+// a headset or headphones connected or disconnected meanwhile: the sound given back could come out
+// of the loudspeaker (where such changes are reported)
+try {
+  navigator.mediaDevices?.addEventListener?.('devicechange', forgetInterruption);
+} catch {
+  /* not reported here */
+}
+/** The system took the sound away while the music played (mediaKeys.ts: the media element that
+ *  holds the media session paused by the system): it stops where it is. */
+export function systemPaused() {
+  if (!musicOn.value) return;
+  const next = between.value ? breathTo : null;
+  pause();
+  remember(next);
+}
+/** The system gave the sound back: the music goes on where it stopped, if it was the system that
+ *  stopped it, nothing was done since, and not long ago. Returns whether it goes on. */
+export function systemResumed(): boolean {
+  const i = interruption;
+  interruption = null;
+  const mv = movement.value;
+  if (!i || !mv || musicOn.value) return false;
+  if (work.value?.pack.id !== i.work || mv.id !== i.from || Math.abs(parked.value - i.parked) > 1 || Date.now() - i.when > RESUME_WITHIN_MS) return false;
+  // (one batch: the media element is not paused between the change of movement and the start)
+  batch(() => {
+    if (i.mv !== mv.id) setPrefs({ mv: i.mv }); // stopped in the breath before the next movement
+    void play(i.at);
+  });
+  return true;
 }
 
 /** Jump to a time; keeps playing if playing, otherwise starts (a click on the score means "from here"). */
@@ -544,22 +752,20 @@ export function startFrom(t: number) {
  *  followed voice alone, then the music goes on with the normal track settings. */
 export async function replayMine() {
   stopRecording();
-  cancelNext();
+  forgetInterruption();
   const mv = movement.value;
   if (!mv) return;
   const now = position();
   const i = measureIndexAt(mv, now);
   const from = mv.measures[Math.max(0, i - 1)].t;
   const until = Math.max(now, mv.measures[i].t);
-  const e = engine();
-  if (configured !== mv) configure();
-  await e.resume();
-  const part = mv.parts.find((p) => p.id === myPart.value);
-  e.play(from, {
-    focus: part ? { part: part.id, vol: Math.max(0.75, trackOf(part).vol), until } : undefined,
-    onEnd: movementEnded,
+  await startEngine((e, mv) => {
+    const part = mv.parts.find((p) => p.id === myPart.value);
+    e.play(from, {
+      focus: part ? { part: part.id, vol: Math.max(0.75, trackOf(part).vol), until } : undefined,
+      onEnd: movementEnded,
+    });
   });
-  playing.value = true;
 }
 
 export function seekParked(t: number) {
@@ -585,9 +791,19 @@ interface Held {
   at: number;
 }
 let held: Held | null = null;
-export const heldNote = signal<{ id: string; midi: number } | null>(null);
+/** The note pressed in the line of my voice, or the notes of the chord it belongs to (low to high);
+ *  `resume`: the music, paused by the press, plays again at the release. */
+export const heldNote = signal<{ ids: string[]; midis: number[]; resume: boolean } | null>(null);
+/** The notes of a chord pressed are heard one after the other, low to high, this far apart (s),
+ *  each held until the release: one by one, then together. */
+export const ARPEGGIO_S = 0.32;
 
-export async function holdNote(id: string, midi: number, sp?: string) {
+export function holdNote(id: string, midi: number, sp?: string) {
+  return holdNotes([{ id, midi, sp }]);
+}
+
+export async function holdNotes(notes: { id: string; midi: number; sp?: string }[]) {
+  forgetInterruption();
   const prev = held;
   held = null;
   prev?.release?.(); // the previous note stops; the music stays paused
@@ -597,11 +813,13 @@ export async function holdNote(id: string, midi: number, sp?: string) {
   if (!prev && resume) pause();
   const h: Held = { release: null, resume, at: prev ? prev.at : parked.value };
   held = h;
-  heldNote.value = { id, midi };
+  heldNote.value = { ids: notes.map((n) => n.id), midis: notes.map((n) => n.midi), resume };
   await woke;
   if (held !== h) return; // released (or another note pressed) while the audio was waking
   const part = movement.value?.parts.find((p) => p.id === myPart.value);
-  h.release = e.holdNote(midi, part ? trackOf(part).inst : 'aahs', sp, part?.id);
+  const inst = part ? trackOf(part).inst : 'aahs';
+  const stops = notes.map((n, i) => e.holdNote(n.midi, inst, n.sp, part?.id, i * ARPEGGIO_S));
+  h.release = () => stops.forEach((stop) => stop());
 }
 
 export function releaseNote() {
@@ -729,10 +947,12 @@ async function openAnother(id: string) {
 
 export async function openWork(id: string, mv?: string) {
   pause();
+  forgetInterruption();
   ficheOpen.value = false;
   const w = await loadWork(id);
   work.value = w;
-  const mvId = w.pack.movements.some((m) => m.id === mv) ? mv! : w.pack.movements[0].id;
+  // the movement left last time, else where the work says to start (after a piano introduction)
+  const mvId = startMovement(w.pack, mv)!;
   setPrefs({ work: id, mv: mvId, part: prefs.value.part || w.pack.defaultPart || 'T' });
   parked.value = 0;
 }
@@ -751,8 +971,12 @@ export function playMovement(id: string) {
     if (!playing.value) void play();
     return;
   }
-  openMovement(id);
-  void play(0);
+  // one batch, here and below: while the music plays, it stays on from one movement to the
+  // other (musicOn), as at the end of a movement (the media element is not paused)
+  batch(() => {
+    openMovement(id);
+    void play(0);
+  });
 }
 
 /** A score position past which « previous » means « back to the start of this movement ». */
@@ -761,10 +985,13 @@ const RESTART_MS = 2000;
 /** The navigator's ⏮: back to the start of the movement, or (already there) to the previous
  *  movement. Keeps playing if playing. */
 export function previousMovement() {
+  batch(goPrevious);
+}
+function goPrevious() {
   const w = work.value;
   const mv = movement.value;
   if (!w || !mv) return;
-  const go = playing.value || between.value;
+  const go = musicOn.value;
   if (position() > RESTART_MS) {
     stopRecording();
     cancelNext();
@@ -791,10 +1018,25 @@ export function nextMovement() {
   const list = w.pack.movements;
   const next = list[list.findIndex((m) => m.id === mv.id) + 1];
   if (!next) return;
-  const go = playing.value || between.value;
-  openMovement(next.id);
-  if (go) void play(0);
+  const go = musicOn.value;
+  batch(() => {
+    openMovement(next.id);
+    if (go) void play(0);
+  });
 }
+
+// the guide notes follow the setting and the followed voice, at once, the music going on
+effect(() => {
+  guides.value;
+  untracked(applyGuides);
+});
+
+// the notes of my half, and of the other one, follow the followed voice and half, the music going on
+effect(() => {
+  myPart.value;
+  myHalf.value;
+  untracked(applyRoute);
+});
 
 // reconfigure the engine when the movement changes (following another voice changes nothing audible)
 // Only a change of movement may stop the music: everything read while reconfiguring (track
@@ -810,7 +1052,8 @@ effect(() => {
       eng.stop(false);
       playing.value = false;
       parked.value = 0;
-      configure();
+      // (a start of this movement under way, in the same batch, has already set it up)
+      if (configured !== mv) configure();
     }
   });
 });

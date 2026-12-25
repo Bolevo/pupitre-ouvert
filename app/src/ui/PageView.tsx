@@ -2,7 +2,7 @@
 // Click a measure to play from there. Pages turn by themselves while playing.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Movement, Page, PageMeasure } from '../pack/types';
-import { movement, myPart, nextMovement, openMovement, playing, position, prefs, previousMovement, seekParked, startFrom, tracksOpen, tracksRoom, work } from '../state';
+import { guides, movement, myPart, nextMovement, openMovement, playing, position, prefs, previousMovement, seekParked, startFrom, tracksOpen, tracksRoom, work } from '../state';
 import { measureIndexAt, ticker } from './timing';
 import { canHover, phoneLayout, reducedMotion } from './media';
 import { Icon } from './Icon';
@@ -10,7 +10,10 @@ import { useDismiss } from './popover';
 import { releaseFocus } from './Volume';
 import { now } from './now';
 import { markAt } from './timing';
-import { pageRanges } from '../score/info';
+import { nearestPage, pageRanges } from '../score/info';
+import { ARROW, guideSpot, type GuideSpot } from '../score/guideSpot';
+import { inkAround, roomFor } from './arrowRoom';
+import type { Guide } from '../score/guides';
 import { movementNumber } from './Bars';
 import { tt } from '../i18n';
 
@@ -43,13 +46,15 @@ export function paperOf(pages: Pick<Page, 'w' | 'h' | 'measures'>[]) {
 
 /** How the pages fill their area (px).
  *  The phone layout (`phone`; any area narrower than 720 px): one page fitted to its width, which
- *  scrolls. A screen lying down that shows the page alone has it across the whole screen (720 px
+ *  scrolls (`shown`: the width of the page on screen; the pages are cropped close to their print,
+ *  tools/omr/frame.py, and differ a little in width: each fills the screen). A screen lying down that shows the page alone has it across the whole screen (720 px
  *  or more), where a system of the score is taller than the area on a phone: the followed voice
  *  is then kept in sight (followTop). But where a whole system can be shown above the navigator
  *  on a page at least 60 % as wide (a tablet), the page is that size, in the middle: all the
  *  voices and the accompaniment are read at once.
  *  Wide screens: whole pages fitted to the height, two side by side when there is room. Every page of
- *  the work has the same scale (nothing changes size when a page turns): the tallest fits, and
+ *  the work has the same scale (nothing changes size when a page turns; a narrower page is
+ *  narrower on the screen, centred like the others, from the top): the tallest fits, and
  *  the music of each stays above the navigator, which floats over the paper's bottom margin
  *  (`nav`: px it takes above the bottom of the area).
  *  `list`: the width of the track list at the bottom left of the area (wide screens), 0 without
@@ -58,9 +63,9 @@ export function paperOf(pages: Pick<Page, 'w' | 'h' | 'measures'>[]) {
  *  the list (`room`), they move over just as far as it takes to clear it (`dock`: px taken from
  *  the left of the area, the pages centred in the rest; 0 while their margin holds the list).
  *  Otherwise they stay centred in the area, the list over them until it is folded. */
-export function fitPages(size: { w: number; h: number }, paper: ReturnType<typeof paperOf>, list = 0, nav = 0, phone = false) {
+export function fitPages(size: { w: number; h: number }, paper: ReturnType<typeof paperOf>, list = 0, nav = 0, phone = false, shown = paper.first) {
   if (phone || size.w < 720) {
-    let scale = Math.max(0, size.w - 16) / paper.first;
+    let scale = Math.max(0, size.w - 16) / shown;
     if (phone && size.w >= 720 && paper.sys) {
       const whole = (size.h - NAV_ROOM - 24) / paper.sys; // 12 px above and below the system
       if (whole < scale && whole >= 0.6 * scale) scale = whole;
@@ -95,6 +100,27 @@ export function voiceBand(sys: Page['systems'][number] | undefined, staffNums: n
   const lo = Math.min(...staffNums);
   const hi = Math.max(...staffNums);
   if (lo < 1 || hi > st.length) return null;
+  return bandOf(st, lo, hi);
+}
+
+/** Where a voice is printed on two staves (Berlioz, the Bateleurs: `printed`, `reads`; 18/12/2026):
+ *  the printed staves a part reads in a measure, one band per run of adjacent staves (the tenors
+ *  of both choirs: two bands). [] when they are not known. Page pixels. */
+export function readBands(sys: Page['systems'][number] | undefined, nums: number[] | undefined): { y0: number; y1: number }[] {
+  const st = sys?.printed;
+  if (!st || !nums?.length) return [];
+  const runs: number[][] = [];
+  for (const n of [...new Set(nums)].sort((a, b) => a - b)) {
+    if (n < 1 || n > st.length) return [];
+    const run = runs[runs.length - 1];
+    if (run && n === run[run.length - 1] + 1) run.push(n);
+    else runs.push([n]);
+  }
+  return runs.map((r) => bandOf(st, r[0], r[r.length - 1]));
+}
+
+/** The band of staves lo..hi (1-based) of a system's staff list, with the room around them. */
+function bandOf(st: { top: number; bottom: number }[], lo: number, hi: number): { y0: number; y1: number } {
   const first = st[lo - 1];
   const last = st[hi - 1];
   const h = first.bottom - first.top; // one staff's height
@@ -153,6 +179,25 @@ export function followTop(
 /** The room above the paper in the scrolled area (px). */
 const paperTop = (area: HTMLElement) => area.querySelector<HTMLElement>('.sheet')?.offsetTop ?? 0;
 
+/** « Repères d'entrée » on the printed pages: for each page (by index), where an arrow points at
+ *  the real note of a guide. A note held from before is pointed at where it is printed again, at
+ *  the barline of the measure the guide is heard in. Nothing for a measure that is not on a page,
+ *  or whose staves are not known. */
+export function arrowsFor(pages: Page[], mv: Movement, spots: (Spot | null)[], guides: readonly Guide[]): Map<number, GuideSpot[]> {
+  const by = new Map<number, GuideSpot[]>();
+  for (const g of guides) {
+    const i = measureIndexAt(mv, g.t);
+    const spot = spots[i];
+    if (!spot || !mv.measures[i]) continue;
+    const at = guideSpot(mv, pages[spot.page], spot.box, i, g.from, g.note, Math.max(g.note.t, mv.measures[i].t));
+    if (!at) continue;
+    const l = by.get(spot.page);
+    if (!l) by.set(spot.page, [at]);
+    else if (!l.some((o) => o.x === at.x && o.y === at.y)) l.push(at); // one arrow for a note that serves twice
+  }
+  return by;
+}
+
 /** For each measure index of the movement, where it is printed. */
 function spotsFor(pages: Page[], mv: Movement): (Spot | null)[] {
   const byN = new Map<number, Spot>();
@@ -165,6 +210,44 @@ export function PageView() {
   const mv = movement.value;
   const pages = w?.pack.pages ?? [];
   const spots = useMemo(() => (mv ? spotsFor(pages, mv) : []), [w, mv]);
+  // « Repères d'entrée »: an arrow above each real note that a guide of my voice is taken from
+  const guideList = guides.value;
+  const arrows = useMemo(() => {
+    try {
+      return mv && guideList.length ? arrowsFor(pages, mv, spots, guideList) : null;
+    } catch (e) {
+      console.warn('guides', e); // never at the cost of the pages
+      return null;
+    }
+  }, [spots, guideList]);
+  // … each moved to where its page is blank (arrowRoom.ts), once the page's picture is decoded:
+  // an arrow is shown when its place is settled, never first on a note and then beside it
+  const settled = useRef<{ of: typeof arrows; by: Map<number, GuideSpot[]> }>({ of: null, by: new Map() });
+  if (settled.current.of !== arrows) settled.current = { of: arrows, by: new Map() };
+  const [, setSettledAt] = useState(0);
+  const settle = (idx: number, img: HTMLImageElement) => {
+    const of = arrows;
+    const list = of?.get(idx);
+    const page = pages[idx];
+    if (!list || !page || settled.current.by.has(idx) || !img.naturalWidth) return;
+    const done = () => {
+      if (settled.current.of !== of || settled.current.by.has(idx)) return; // another voice or movement meanwhile
+      let out = list;
+      try {
+        out = list.map((a) => {
+          const ink = inkAround(img, page.w, a);
+          return ink ? roomFor(ink, a) : a;
+        });
+      } catch (e) {
+        console.warn('guides', e); // a picture that cannot be read: the places worked out from the pack
+      }
+      settled.current.by.set(idx, out);
+      setSettledAt((n) => n + 1);
+    };
+    // (decoded off the main thread first: reading it then costs nothing)
+    if (typeof img.decode === 'function') void img.decode().then(done, done);
+    else done();
+  };
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   // false while the area is not displayed (a phone lying down that shows the line alone)
@@ -221,7 +304,8 @@ export function PageView() {
   const paper = useMemo(() => paperOf(pages), [w]);
   const wide = !phoneLayout();
   // the navigator's place above the bottom of the area: thinner under a mouse (styles.css)
-  const { narrow, count, scale: fit, dock, room } = fitPages(size, paper, wide ? LIST_W : 0, canHover() ? 42 : 52, !wide);
+  const shownW = pages[Math.max(0, Math.min(first, pages.length - 1))]?.w;
+  const { narrow, count, scale: fit, dock, room } = fitPages(size, paper, wide ? LIST_W : 0, canHover() ? 42 : 52, !wide, shownW);
   // the navigator is centred under the pages; where the list is over them, it comes out from
   // under it when what is left can hold it
   const aside = dock || (wide && !room && tracksOpen.value && size.w - LIST_W >= 400 ? LIST_W : 0);
@@ -233,6 +317,13 @@ export function PageView() {
   const scale = fit * zoom;
   const start = Math.max(0, Math.min(first, pages.length - count));
   const visible = pages.slice(start, start + count).map((p, k) => ({ p, idx: start + k }));
+  // (pictures already there when the arrows come: the setting turned on, another voice followed)
+  useEffect(() => {
+    if (!arrows) return;
+    host.current?.querySelectorAll<HTMLImageElement>('.sheet > img').forEach((img, k) => {
+      if (visible[k] && img.complete) settle(visible[k].idx, img);
+    });
+  }, [arrows, start, count]);
 
   const flip = (d: number) => {
     manualAt.current = Date.now();
@@ -268,8 +359,9 @@ export function PageView() {
   narrowRef.current = narrow;
   const dockRef = useRef(dock);
   dockRef.current = dock;
-  // wide screens: the zoom was made at a point (wheel, pinch): the view stays on it, instead of
-  // going to the measure being played as it does after the slider
+  // the zoom was made at a point (wheel, pinch): the view stays on it, instead of going to the
+  // measure being played as it does after the slider (phones too since 19/12/2026: zooming into a
+  // page read with the music paused brought the paused measure back on screen)
   const pointed = useRef(false);
   /** Zooms to `z`, the point of the pages under (cx, cy) (the middle of the area when not given)
    *  staying where it is on the screen, as far as the area scrolls. */
@@ -279,7 +371,7 @@ export function PageView() {
     z = Math.max(1, Math.min(3, z)); // beyond 3x the photos (1300 px wide) only get blurrier
     if (Math.abs(z - zoomRef.current) < 0.005) return;
     const r = el.getBoundingClientRect();
-    pointed.current = cx !== undefined && !narrowRef.current;
+    pointed.current = cx !== undefined;
     cx ??= r.left + (r.width + dockRef.current) / 2; // of what the track list leaves
     cy ??= r.top + r.height / 2;
     if (narrowRef.current) {
@@ -415,6 +507,7 @@ export function PageView() {
   // live highlight + page following
   const lit = useRef<HTMLDivElement>(null);
   const litVoice = useRef<HTMLDivElement>(null);
+  const litVoice2 = useRef<HTMLDivElement>(null); // a second band: a voice reading two printed staves apart
   const line = useRef<HTMLDivElement>(null);
   const resetRef = useRef<HTMLButtonElement>(null); // « Page entière », over the top of enlarged pages
   const me = myPart.value;
@@ -452,6 +545,7 @@ export function PageView() {
     const hide = () => {
       lit.current!.style.opacity = '0';
       if (litVoice.current) litVoice.current.style.opacity = '0';
+      if (litVoice2.current) litVoice2.current.style.opacity = '0';
       line.current!.style.opacity = '0';
       anim?.cancel();
       anim = null;
@@ -461,10 +555,16 @@ export function PageView() {
       const m = movement.value;
       if (!m || !lit.current || !line.current) return 100;
       const st = position();
+      // the first look since the pages were laid out again (a zoom, « Page entière », a page
+      // turned, the screen turned…): the music has not moved for all that
+      const fresh = lastSt < 0;
       const moved = st !== lastSt;
       if (!moved && !playing.value && anim?.playState !== 'running') return 100;
       lastSt = st;
       if (moved) reveal = true;
+      // the music moved since this run began (« Aller à »…): its measure is shown, even just
+      // after a zoom at a point (`quiet` is for the zoom's own first look)
+      if (moved && !fresh) quiet = false;
       const i = measureIndexAt(m, st);
       const spot = spots[i];
       const { start: s0, count: c, scale: sc } = live.current;
@@ -472,8 +572,10 @@ export function PageView() {
         if (lastKey) hide();
         return 100;
       }
-      // follow the music when it leaves the visible pages (not right after a manual flip)
-      if ((spot.page < s0 || spot.page >= s0 + c) && Date.now() - manualAt.current > 4000) {
+      // follow the music when it leaves the visible pages (not right after a manual flip); the
+      // music paused, only when it was moved: pages read while it is paused stay where they are
+      // (19/12/2026: a pinch after reading other pages went back to the page of the music)
+      if ((spot.page < s0 || spot.page >= s0 + c) && (playing.value || !fresh) && Date.now() - manualAt.current > 4000) {
         setFirst(spot.page);
         return 30;
       }
@@ -506,21 +608,28 @@ export function PageView() {
           height: `${(b.y1 - b.y0) * sc}px`,
           opacity: '1',
         });
-        // the followed voice inside the measure, in its own colour
+        // the followed voice inside the measure, in its own colour: its staff (staves), or the
+        // printed staves it reads in this measure where a voice is printed on two (one band per
+        // run of adjacent staves; more than two: the second goes on to the last)
         const part = m.parts.find((p) => p.id === me);
         const system = pages[spot.page]?.systems[b.sys];
-        const band = part ? voiceBand(system, part.staves) : null;
-        if (litVoice.current) {
-          if (band)
-            Object.assign(litVoice.current.style, {
+        const staffBand = part ? voiceBand(system, part.staves) : null;
+        const read = staffBand ? [staffBand] : part ? readBands(system, b.reads?.[part.id]) : [];
+        const bands = read.length > 2 ? [read[0], { y0: read[1].y0, y1: read[read.length - 1].y1 }] : read;
+        const band = bands.length ? { y0: Math.min(...bands.map((x) => x.y0)), y1: Math.max(...bands.map((x) => x.y1)) } : null;
+        [litVoice.current, litVoice2.current].forEach((el, k) => {
+          const bd = bands[k];
+          if (!el) return;
+          if (bd)
+            Object.assign(el.style, {
               transition,
-              transform: `translate(${ox + b.x0 * sc}px, ${oy + band.y0 * sc}px)`,
+              transform: `translate(${ox + b.x0 * sc}px, ${oy + bd.y0 * sc}px)`,
               width: `${(b.x1 - b.x0) * sc}px`,
-              height: `${(band.y1 - band.y0) * sc}px`,
+              height: `${(bd.y1 - bd.y0) * sc}px`,
               opacity: '1',
             });
-          else litVoice.current.style.opacity = '0';
-        }
+          else el.style.opacity = '0';
+        });
         lit.current.classList.toggle('with-voice', !!band);
         // the navigator fades when the current measure passes under it (wide screens: the pages
         // do not scroll there)
@@ -564,7 +673,16 @@ export function PageView() {
           const sys = `${spot.page}:${b.sys}`;
           // the voices of the system, without the accompaniment: what is kept in sight when the
           // system is taller than the area
-          const choir = part?.kind === 'voice' && band ? voiceBand(system, m.parts.filter((p) => p.kind === 'voice').flatMap((p) => p.staves)) : null;
+          // (printed staves: from the highest to the lowest staff the voices read in this measure)
+          const voices = m.parts.filter((p) => p.kind === 'voice');
+          const sung = voices.flatMap((p) => b.reads?.[p.id] ?? []);
+          const lo = Math.min(...sung);
+          const choir =
+            part?.kind !== 'voice' || !band
+              ? null
+              : staffBand
+                ? voiceBand(system, voices.flatMap((p) => p.staves))
+                : (readBands(system, sung.length ? Array.from({ length: Math.max(...sung) - lo + 1 }, (_, k) => lo + k) : [])[0] ?? null);
           // enlarged pages: « Page entière » floats over their top, the music is brought under it
           const btn = resetRef.current?.getBoundingClientRect();
           const head = btn?.height ? btn.bottom - r.top + 6 : HEAD;
@@ -686,7 +804,17 @@ export function PageView() {
             }}
             onPointerLeave={() => setHover(null)}
           >
-            <img src={w!.url(p.img)} alt={tt('Page {n}', { n: p.page })} draggable={false} decoding="async" />
+            <img src={w!.url(p.img)} alt={tt('Page {n}', { n: p.page })} draggable={false} decoding="async" onLoad={(e) => settle(idx, e.currentTarget)} />
+            {settled.current.by.get(idx)?.map((a) => {
+              // as long as the staff is high on a large page; on a phone, still large enough to be seen
+              const h = Math.min(36, Math.max(15, a.space * (a.length ?? ARROW) * scale));
+              return (
+                <svg class="guide-arrow" key={`${a.x}:${a.y}`} viewBox="0 0 24 32" aria-hidden="true" style={{ left: `${a.x * scale}px`, top: `${a.y * scale}px`, width: `${h * 0.75}px`, height: `${h}px` }}>
+                  <path class="ga-halo" d="M12 2 V27 M4 19 L12 29 L20 19" />
+                  <path d="M12 2 V27 M4 19 L12 29 L20 19" />
+                </svg>
+              );
+            })}
             {hover && hover.page === idx && (
               <div
                 class="hover-box"
@@ -704,6 +832,7 @@ export function PageView() {
         ))}
         <div class="lit" ref={lit} />
         <div class="lit-voice" ref={litVoice} />
+        <div class="lit-voice2" ref={litVoice2} />
         <div class="playline" ref={line} />
       </div>
     </div>
@@ -742,7 +871,7 @@ export function PageView() {
           </button>
           <MvSkip dir={1} />
         </nav>
-        {goto && mv && <GoTo pages={pages} mv={mv} onPage={showPage} onMeasure={goMeasure} onClose={() => setGoto(false)} />}
+        {goto && mv && <GoTo pages={pages} at={start} mv={mv} onPage={showPage} onMeasure={goMeasure} onClose={() => setGoto(false)} />}
       </div>
     </div>
   );
@@ -794,8 +923,9 @@ function NavMeasure({ short }: { short: boolean }) {
   );
 }
 
-/** « Aller à » : two number fields, a printed page and a measure of the current movement. */
-function GoTo({ pages, mv, onPage, onMeasure, onClose }: { pages: Page[]; mv: Movement; onPage: (k: number) => void; onMeasure: (t: number) => void; onClose: () => void }) {
+/** « Aller à » : two number fields, a printed page and a measure of the current movement (the
+ *  page navigator, and the line's own on a screen lying down: LaneTools). */
+export function GoTo({ pages, at, mv, onPage, onMeasure, onClose }: { pages: Page[]; at: number; mv: Movement; onPage: (k: number) => void; onMeasure: (t: number) => void; onClose: () => void }) {
   const [pg, setPg] = useState('');
   const [ms, setMs] = useState('');
   const [bad, setBad] = useState<'page' | 'measure' | null>(null);
@@ -810,7 +940,7 @@ function GoTo({ pages, mv, onPage, onMeasure, onClose }: { pages: Page[]; mv: Mo
   const last = mv.measures[mv.measures.length - 1]?.n ?? '1';
   const goPage = (e: Event) => {
     e.preventDefault();
-    const k = nums.indexOf(parseInt(pg, 10));
+    const k = nearestPage(nums, parseInt(pg, 10), at);
     if (k < 0) return setBad('page');
     onPage(k);
     onClose();
@@ -831,26 +961,28 @@ function GoTo({ pages, mv, onPage, onMeasure, onClose }: { pages: Page[]; mv: Mo
       onKeyDown={(e) => e.key === 'Escape' && onClose()}
     >
       <div class="pop-title">{tt('Aller à')}</div>
-      <form class={`goto-row ${bad === 'page' ? 'bad' : ''}`} onSubmit={goPage}>
-        <label for="goto-page">{tt('Page')}</label>
-        <input
-          id="goto-page"
-          type="number"
-          inputMode="numeric"
-          enterKeyHint="go"
-          placeholder={`${Math.min(...nums)}–${Math.max(...nums)}`}
-          value={pg}
-          onInput={(e) => (setPg((e.target as HTMLInputElement).value), setBad(null))}
-        />
-        <button type="submit" class="pop-go">
-          {tt('Aller')}
-        </button>
-        {(bad === 'page' || gaps) && (
-          <small>
-            {bad === 'page' ? `${tt('Pas de page {n}.', { n: pg })} ` : ''}{tt('Pages :')} {pageRanges(pages)}
-          </small>
-        )}
-      </form>
+      {nums.length > 0 && (
+        <form class={`goto-row ${bad === 'page' ? 'bad' : ''}`} onSubmit={goPage}>
+          <label for="goto-page">{tt('Page')}</label>
+          <input
+            id="goto-page"
+            type="number"
+            inputMode="numeric"
+            enterKeyHint="go"
+            placeholder={`${Math.min(...nums)}–${Math.max(...nums)}`}
+            value={pg}
+            onInput={(e) => (setPg((e.target as HTMLInputElement).value), setBad(null))}
+          />
+          <button type="submit" class="pop-go">
+            {tt('Aller')}
+          </button>
+          {(bad === 'page' || gaps) && (
+            <small>
+              {bad === 'page' ? `${tt('Pas de page {n}.', { n: pg })} ` : ''}{tt('Pages :')} {pageRanges(pages)}
+            </small>
+          )}
+        </form>
+      )}
       <form class={`goto-row ${bad === 'measure' ? 'bad' : ''}`} onSubmit={goMeasure}>
         <label for="goto-measure">{tt('Mesure')}</label>
         <input

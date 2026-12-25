@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { voiceBand } from '../src/ui/PageView';
+import { readBands, voiceBand } from '../src/ui/PageView';
 
 // six staves of 40 px, 60 px apart (S A T B + piano)
 const sys = { top: 100, bottom: 700, staves: [0, 1, 2, 3, 4, 5].map((i) => ({ top: 100 + i * 100, bottom: 140 + i * 100 })) };
@@ -46,5 +46,32 @@ describe('followed voice band on the page', () => {
     expect(voiceBand(sys, [0])).toBeNull();
     expect(voiceBand({ top: 0, bottom: 10 }, [3])).toBeNull();
     expect(voiceBand({ ...sys, staves: sys.staves.slice(0, 4) }, [5, 6])).toBeNull();
+  });
+});
+
+describe('a voice printed on two staves (Berlioz, the Bateleurs: printed staves read per measure)', () => {
+  // seven printed staves: bateleurs T, B; people S, T, B; piano
+  const printed = { top: 100, bottom: 800, printed: [0, 1, 2, 3, 4, 5, 6].map((i) => ({ top: 100 + i * 100, bottom: 140 + i * 100 })) };
+  it('one staff: the same band as a staff of the score at that place', () => {
+    expect(readBands(printed, [4])).toEqual([voiceBand({ ...printed, staves: printed.printed }, [4])]);
+  });
+  it('adjacent staves: one band (the basses on both staves of the bateleurs)', () => {
+    const [b, ...more] = readBands(printed, [2, 1]);
+    expect(more).toEqual([]);
+    expect(b.y0).toBeLessThan(100);
+    expect(b.y1).toBeGreaterThan(240);
+    expect(b.y1).toBeLessThan(300);
+  });
+  it('staves apart: one band each (the tenors of both choirs), never over the staves between', () => {
+    const [a, b] = readBands(printed, [1, 4]);
+    expect(a.y1).toBeLessThan(200);
+    expect(b.y0).toBeGreaterThan(340);
+    expect(b.y1).toBeLessThan(500);
+  });
+  it('unknown: none', () => {
+    expect(readBands(printed, undefined)).toEqual([]);
+    expect(readBands(printed, [])).toEqual([]);
+    expect(readBands(printed, [8])).toEqual([]);
+    expect(readBands({ top: 0, bottom: 10 }, [1])).toEqual([]);
   });
 });

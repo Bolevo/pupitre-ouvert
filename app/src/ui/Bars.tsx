@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { between, ficheOpen, importZip, libraryOpen, prefs as prefsSig, setEndMode, setMetro, setMetroSub, type EndMode, movement, myModeOf, myPart, setMyMode, trackOf, openMovement, openWork, replayMine, playing, position, seekParked, setSideView, setTracksOpen, sideView, type SideView, toggle, tracksOpen, work, works } from '../state';
+import { ficheOpen, importZip, libraryOpen, prefs as prefsSig, setEndMode, setMetro, setMetroSub, type EndMode, movement, musicOn, myHalf, myModeOf, myPart, setMyMode, voiceName, trackOf, openMovement, openWork, replayMine, position, seekParked, setSideView, setTracksOpen, sideView, type SideView, toggle, tracksOpen, work, works } from '../state';
 import { measureIndexAt } from './timing';
 import { TempoControl } from './Tempo';
 import { Icon } from './Icon';
@@ -8,7 +8,7 @@ import { useDismiss } from './popover';
 import { WhereButton } from './Where';
 import { now } from './now';
 import type { MetroSub } from '../audio/metronome';
-import { helpPage, partLabel, tt, ttKey } from '../i18n';
+import { helpPage, tt, ttKey } from '../i18n';
 
 /** Work and movements. */
 export function TopBar() {
@@ -169,37 +169,58 @@ function MetroControl() {
   );
 }
 
-// mode, icon, the word shown, its full name, and the same in the confirmation bubble
 const END_MODES: [EndMode, string, string, string, string][] = [
-  ['stop', 'end-stop', ttKey('Arrêt'), ttKey('À la fin du mouvement : s’arrêter'), ttKey('Fin du mouvement : s’arrêter')],
-  ['loop', 'end-loop', ttKey('Boucle'), ttKey('À la fin du mouvement : le rejouer depuis le début'), ttKey('Fin du mouvement : le rejouer depuis le début')],
-  ['next', 'end-next', ttKey('Enchaîner'), ttKey('À la fin du mouvement : enchaîner le suivant'), ttKey('Fin du mouvement : enchaîner le suivant')],
+  ['stop', 'end-stop', ttKey('Arrêt'), ttKey('À la fin du mouvement : s’arrêter'), ttKey('s’arrêter à la fin')],
+  ['loop', 'end-loop', ttKey('Boucle'), ttKey('À la fin du mouvement : le rejouer depuis le début'), ttKey('le rejouer depuis le début')],
+  ['next', 'end-next', ttKey('Enchaîner'), ttKey('À la fin du mouvement : enchaîner le suivant'), ttKey('jouer le mouvement suivant')],
 ];
 
-/** What happens at the end of a movement. */
+/** What happens at the end of a movement: one button shows the mode chosen (its icon, and its
+ *  name on a wide screen); it opens the menu of the three (asked on 14/12/2026, like the choice of
+ *  the work: clear, usual, and room saved at the top). */
 function EndModeControl() {
   const cur = prefsSig.value.endMode ?? 'stop';
-  // phones show only the icons: a choice is confirmed in words for a moment
-  const [hint, setHint] = useTimed<string>(1800);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(open, box, () => setOpen(false)); // a press outside or Escape closes the menu
+  const [, icon, label, title] = END_MODES.find(([m]) => m === cur) ?? END_MODES[0];
   return (
-    <div class="end-mode" role="radiogroup" aria-label={tt('À la fin du mouvement')}>
-      {END_MODES.map(([mode, icon, label, title, said]) => (
-        <button
-          role="radio"
-          aria-checked={cur === mode}
-          class={cur === mode ? 'on' : ''}
-          title={tt(title)}
-          aria-label={tt(title)}
-          onClick={() => {
-            setEndMode(mode);
-            setHint(tt(said));
-          }}
-        >
-          <Icon name={icon} size={18} />
-          <span>{tt(label)}</span>
-        </button>
-      ))}
-      {hint && <div class="end-hint" role="status">{hint}</div>}
+    <div class="end-mode" ref={box}>
+      <button
+        class="end-mode-btn"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-label={tt('Fin du mouvement : {mode}', { mode: tt(label) })}
+        title={tt(title)}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name={icon} size={18} />
+        <span>{tt(label)}</span>
+        <Icon name="chevron" size={14} />
+      </button>
+      {open && (
+        <div class="metro-menu end-menu" role="radiogroup" aria-label={tt('À la fin du mouvement')}>
+          <div class="metro-menu-title">{tt('À la fin du mouvement')}</div>
+          {END_MODES.map(([mode, icon, label, title, what]) => (
+            <button
+              role="radio"
+              aria-checked={cur === mode}
+              class={cur === mode ? 'on' : ''}
+              aria-label={tt(title)}
+              onClick={() => {
+                setEndMode(mode);
+                setOpen(false);
+              }}
+            >
+              <Icon name={icon} size={18} />
+              <span>
+                {tt(label)}
+                <small>{tt(what)}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -281,7 +302,7 @@ function SideViewControl() {
 export function Transport() {
   const mv = movement.value;
   const me = mv?.parts.find((x) => x.id === myPart.value);
-  const myName = me ? partLabel(me.name) : '';
+  const myName = me ? voiceName(me, myHalf.value) : ''; // « Soprano 2 » where the work divides the sopranos
   const myTrack = me ? trackOf(me) : null; // reads prefs: re-renders when the track settings change
   const myMode = myTrack ? myModeOf(myTrack) : 'on';
 
@@ -317,8 +338,8 @@ export function Transport() {
         >
           <Icon name="replay" />
         </button>
-        <button class="play" aria-label={playing.value || between.value ? tt('Pause') : tt('Lecture')} title={tt('Lecture / pause (Espace)')} onClick={toggle}>
-          <Icon name={playing.value || between.value ? 'pause' : 'play'} size={26} />
+        <button class="play" aria-label={musicOn.value ? tt('Pause') : tt('Lecture')} title={tt('Lecture / pause (Espace)')} onClick={toggle}>
+          <Icon name={musicOn.value ? 'pause' : 'play'} size={26} />
         </button>
         <TempoControl />
       </div>

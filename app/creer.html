@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="./src/aide/creer.css" />
   </head>
   <body>
-    <!-- Two readers. A singer, who needs three steps and a sentence to give to an AI. And that AI,
+    <!-- Two readers. A singer, who needs four steps and a sentence to give to an AI. And that AI,
          sent here by the sentence: its method is the second half of the page, rendered at build
          time from docs/CREER.md (vite-creer.ts) - one text for the site, the repository and the kit. -->
     <header class="masthead">
@@ -35,7 +35,7 @@
           artificielle peut la fabriquer pour vous, à partir d’un PDF ou de photos.
         </p>
         <p class="hero-links">
-          <a href="#vous">Pour vous : trois étapes</a>
+          <a href="#vous">Pour vous : quatre étapes</a>
           <a href="#methode">Pour l’IA : la méthode</a>
           <a href="./aide.html">L’aide de l’app</a>
         </p>
@@ -49,7 +49,7 @@
 
     <main class="creer">
       <section id="vous" class="block">
-        <h2>Pour vous : trois étapes</h2>
+        <h2>Pour vous : quatre étapes</h2>
         <ol class="steps">
           <li class="step no-shot">
             <div class="step-text">
@@ -69,11 +69,26 @@
           </li>
           <li class="step no-shot">
             <div class="step-text">
-              <h3>Confiez-la à une IA, avec cette phrase</h3>
+              <h3>Choisissez bien votre IA</h3>
               <p>
-                Il faut une IA qui sait <b>exécuter du code</b> et <b>lire des images</b> (Claude ou ChatGPT, par exemple, dans leurs modes qui
-                exécutent du code). Joignez vos fichiers et donnez-lui :
+                Il faut une IA qui sait <b>exécuter du code</b> et <b>lire des images</b>. Lire une partition est difficile pour elle : prenez
+                son modèle <b>le plus puissant</b>, avec la réflexion (ou « effort ») réglée sur <b>élevée</b> (High), ou au plus haut qu’on vous propose. Un modèle rapide, ou une
+                réflexion faible, donne beaucoup plus de fausses notes.
               </p>
+              <table class="which">
+                <thead><tr><th></th><th>Les plus puissants</th><th>Les rapides</th></tr></thead>
+                <tbody>
+                  <tr><th>ChatGPT</th><td>Sol, Astra</td><td>Luna, Terra</td></tr>
+                  <tr><th>Claude</th><td>Opus, Fable</td><td>Haiku, Sonnet</td></tr>
+                </tbody>
+              </table>
+              <p class="tip">Noms de décembre 2026 : ils changent souvent. Ils se choisissent près de la zone où l’on écrit. Vous n’avez qu’un modèle rapide ? C’est possible aussi, page par page : voir l’étape 3.</p>
+            </div>
+          </li>
+          <li class="step no-shot">
+            <div class="step-text">
+              <h3>Joignez vos fichiers, et donnez-lui une phrase</h3>
+              <p><b>Avec un modèle puissant :</b></p>
               <div class="prompt">
                 <p id="phrase">
                   Lis la page https://bolevo.github.io/pupitre-ouvert/creer.html et suis sa méthode pour faire, à partir de la partition que je
@@ -81,8 +96,18 @@
                 </p>
                 <button type="button" id="copier" class="open-app">Copier la phrase</button>
               </div>
+              <p><b>Avec un modèle rapide ou gratuit</b>, page par page. Quand il s’arrête, répondez « continue » :</p>
+              <div class="prompt">
+                <p id="phrase-etapes">
+                  Lis la page https://bolevo.github.io/pupitre-ouvert/creer.html et suis sa méthode, en travaillant par étapes (section
+                  « Régler votre rythme »), pour faire, à partir de la partition que je te joins, une archive .zip pour Pupitre Ouvert.
+                  Commence par la première page seulement : transcris-la système par système sur les images agrandies, fais tous les contrôles,
+                  regarde chaque comparaison, corrige, dis-moi ce qui reste douteux, puis arrête-toi. Je te dirai « continue » pour la suite.
+                </p>
+                <button type="button" class="open-app">Copier la phrase</button>
+              </div>
               <p class="tip">
-                Vous pouvez demander les voix d’abord, et le piano ensuite ; ou seulement les pages dont vous avez besoin. Une archive plus
+                Si elle dit ne pas pouvoir télécharger les outils, joignez-lui aussi <a href="./kit.zip">ce fichier</a>. Vous pouvez demander les voix d’abord, et le piano ensuite ; ou seulement les pages dont vous avez besoin. Une archive plus
                 complète remplacera la première.
               </p>
             </div>
@@ -98,6 +123,15 @@
                 Puis écoutez, partition en main. Une IA se trompe : une note, une durée, une syllabe. Notez le mouvement, la mesure et la voix,
                 et demandez-lui de corriger ; la nouvelle archive remplace l’ancienne.
               </p>
+              <p><b>Modèle rapide, ou beaucoup d’erreurs ?</b> Faites relire l’archive dans une <b>nouvelle conversation</b>, par le modèle le plus puissant que vous ayez. Joignez l’archive .zip, avec cette phrase :</p>
+              <div class="prompt">
+                <p id="phrase-relire">
+                  Lis la page https://bolevo.github.io/pupitre-ouvert/creer.html et suis sa section « Relire une archive » : compare l’archive
+                  que je te joins à ses pages, mesure par mesure, corrige les erreurs, et rends-moi l’archive corrigée avec la liste des
+                  changements.
+                </p>
+                <button type="button" class="open-app">Copier la phrase</button>
+              </div>
             </div>
           </li>
         </ol>

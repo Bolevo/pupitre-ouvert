@@ -68,6 +68,7 @@ class Event:
     tuplet_pos: str | None = None                       # start | stop | None
     clef: str | None = None
     line: int = 0
+    printed: "Event | None" = None                      # what the page prints where we sing otherwise
 
     @property
     def sung(self) -> bool:
@@ -80,6 +81,7 @@ class Syllable:
     hyphen: bool       # word continues on the next syllable
     melisma: bool      # '_' : extends the previous syllable
     stressed: bool     # '*' : underlined in the print (translit)
+    printed: str | None = None   # 'des[de]': the page prints 'de' (misprint corrected)
 
 
 @dataclass
@@ -104,6 +106,15 @@ class Measure:
     voice_lines: dict[str, int] = field(default_factory=dict)
     lyrics: dict[tuple[str, str], list[Syllable]] = field(default_factory=dict)
     lyric_lines: dict[tuple[str, str], int] = field(default_factory=dict)
+    # what this choir sings, where it is not what the staves print ('sung T | …' lines: the
+    # voices and words of the movement compiled for the app; the lines above stay the print).
+    # A voice's events, or '=X': printed line X of this measure, with its words.
+    sung: dict[str, list[Event] | str] = field(default_factory=dict)
+    sung_lyrics: dict[tuple[str, str], list[Syllable]] = field(default_factory=dict)
+    sung_lines: dict[str, int] = field(default_factory=dict)
+    # printed lines with notes that a 'sung X | R' line silences (set by compile.sung): nobody
+    # sings them here, unlike a half of a section that rests where nothing is printed for it
+    unsung: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -115,6 +126,9 @@ class Page:
     measures: list[Measure] = field(default_factory=list)
     lyrics: tuple[str, ...] | None = None  # 'lyrics la' header: lyric lines, in verse order
     parts: dict[str, str] = field(default_factory=dict)   # 'part S Soprano I': staff/part names
+    unison: dict[str, str] = field(default_factory=dict)  # 'unison B=T': B has no staff, sings T's line
+    divisi: dict[str, str] = field(default_factory=dict)  # 'divisi A=S': A sings the lower notes of S's staff
+    pass_start: bool = False      # compile.unroll: a pass of the movement's `order` starts here
 
     @property
     def lyric_langs(self) -> tuple[str, ...]:
@@ -146,8 +160,36 @@ def _normal_of(actual: int) -> int:
     return n
 
 
+_PRINTED = re.compile(r"^(.+)\[([^\[\]]*)\]$")
+_PRINTED_SYL = re.compile(r"^(.+?)\[([^\[\]]*)\](-?)$")  # 'des[de]', 'vo-[va]' or 'vo[va]-'
+
+
+def _printed_reading(ev: Event, text: str, tok: str) -> Event:
+    """'c#4:8[c4]' (another pitch) or 'g3:4[:8]' (another value): the page prints the reading in
+    brackets, the choir sings the note before them (a misprint corrected: docs/CHT_FORMAT.md,
+    « Corrections »). Not both at once: the printed note is drawn in the sung note's chord, with
+    its value."""
+    if ev.kind != "note" or len(ev.pitches) != 1:
+        raise ValueError(f"'[…]' (the printed reading) follows a single sung note: '{tok}'")
+    name, _, dur_s = text.partition(":")
+    pitch = Pitch.parse(name) if name else ev.pitches[0]
+    base, dots, d = parse_duration(dur_s) if dur_s else (ev.base, ev.dots, ev.dur)
+    other_value = (base, dots) != (ev.base, ev.dots)
+    if pitch == ev.pitches[0] and not other_value:
+        raise ValueError(f"the printed reading in '{tok}' is the note sung: nothing is corrected")
+    if pitch != ev.pitches[0] and other_value:
+        raise ValueError(f"'{tok}': the printed pitch or the printed value, not both ('[c4]' or '[:8]')")
+    return Event("note", d, base, dots, [pitch], [False])
+
+
 def parse_note_token(tok: str, measure_dur: Fraction | None) -> Event:
-    """One event token: a3:4 a3:4.~ <a3 c#4>:2 <a3~ c#4>:2 r:8 R R^ s:4 clef:F"""
+    """One event token: a3:4 a3:4.~ <a3 c#4>:2 <a3~ c#4>:2 r:8 R R^ s:4 clef:F, and a sung note
+    followed by what the page prints instead: c#4:8[c4]"""
+    pr = _PRINTED.match(tok)
+    if pr:
+        ev = parse_note_token(pr.group(1), measure_dur)
+        ev.printed = _printed_reading(ev, pr.group(2), tok)
+        return ev
     if tok.startswith("clef:"):
         c = tok[5:]
         if c not in CLEFS:
@@ -249,13 +291,21 @@ def parse_lyrics(text: str, lang: str) -> list[Syllable]:
         if tok == "_":
             out.append(Syllable("", False, True, False))
             continue
+        printed = None
+        pr = _PRINTED_SYL.match(tok)
+        if pr:                              # 'des[de]': sung 'des', printed 'de'
+            tok, printed = pr.group(1) + pr.group(3), pr.group(2).rstrip("-").replace("+", " ")
+        if "[" in tok or "]" in tok:
+            raise ValueError(f"a printed syllable is written 'des[de]' or 'vo-[va]': '{tok}'")
         stressed = tok.startswith("*")
         if stressed:
             tok = tok[1:]
         hyphen = tok.endswith("-") and len(tok) > 1
         if hyphen:
             tok = tok[:-1]
-        out.append(Syllable(tok.replace("+", " "), hyphen, False, stressed))
+        if printed is not None and printed == tok.replace("+", " "):
+            raise ValueError(f"the printed syllable in '{pr.group(0)}' is the one sung: nothing is corrected")
+        out.append(Syllable(tok.replace("+", " "), hyphen, False, stressed, printed))
     return out
 
 
@@ -304,27 +354,39 @@ def parse_text(text: str, path: str = "?") -> Page:
                     raise ValueError("voice line before any 'm N'")
                 head, _, body = line.partition("|")
                 head = head.strip()
+                sung = head.startswith("sung ")  # what the choir sings here (Measure.sung)
+                if sung:
+                    head = head[5:].strip()
                 voice, _, lang = head.partition(".")
                 if voice not in ALL_VOICES:
                     raise ValueError(f"unknown voice '{voice}'")
+                lyrics, voices = (cur.sung_lyrics, cur.sung) if sung else (cur.lyrics, cur.voices)
                 if lang:
                     if lang not in page.lyric_langs:
                         declared = (f"this page declares 'lyrics {' '.join(page.lyric_langs)}'" if page.lyric_langs
                                     else f"add 'lyrics {lang}' to the header of the page")
                         raise ValueError(f"unknown lyric line '{head}' ({declared})")
-                    if (voice, lang) in cur.lyrics:
-                        raise ValueError(f"duplicate line '{head}'")
-                    cur.lyrics[(voice, lang)] = parse_lyrics(body, lang)
-                    cur.lyric_lines[(voice, lang)] = ln
+                    if (voice, lang) in lyrics:
+                        raise ValueError(f"duplicate line '{'sung ' if sung else ''}{head}'")
+                    lyrics[(voice, lang)] = parse_lyrics(body, lang)
+                    if not sung:
+                        cur.lyric_lines[(voice, lang)] = ln
                 else:
-                    if voice in cur.voices:
-                        raise ValueError(f"duplicate voice '{voice}' in measure {cur.number}")
+                    if voice in voices:
+                        raise ValueError(f"duplicate voice '{'sung ' if sung else ''}{voice}' in measure {cur.number}")
+                    ref = body.strip()
+                    if sung and ref.startswith("="):
+                        if ref[1:] not in ALL_VOICES:
+                            raise ValueError(f"'sung {voice} | {ref}': no voice '{ref[1:]}'")
+                        voices[voice] = ref[1:]
+                        cur.sung_lines[voice] = ln
+                        continue
                     mdur = cur.dur or (time_dur(time) if time else None)
                     evs = parse_music(body, mdur)
                     for e in evs:
                         e.line = ln
-                    cur.voices[voice] = evs
-                    cur.voice_lines[voice] = ln
+                    voices[voice] = evs
+                    (cur.sung_lines if sung else cur.voice_lines)[voice] = ln
                 continue
             word, _, rest = line.partition(" ")
             if word == "page":
@@ -345,6 +407,15 @@ def parse_text(text: str, path: str = "?") -> Page:
                 if len(items) < 2 or items[0] not in VOICES or items[0] in ("PR", "PL"):
                     raise ValueError("expected 'part <S|A|T|B> <name>', e.g. 'part A \"Soprano II\"'")
                 page.parts[items[0]] = " ".join(items[1:])
+            elif word in ("unison", "divisi"):
+                if page.measures:
+                    raise ValueError(f"'{word}' belongs to the header (before the first 'm N')")
+                for item in rest.split():
+                    a, sep, b = item.partition("=")
+                    names = CHOIR + tuple(v + "2" for v in CHOIR) if word == "unison" else CHOIR
+                    if not sep or a not in names or b not in names or a == b:
+                        raise ValueError(f"expected '{word} <voice>=<voice>', e.g. '{word} A=S'")
+                    getattr(page, word)[a] = b
             elif word == "meta":
                 meta = parse_meta(rest, ln)
                 if page.meta is None and not page.measures:

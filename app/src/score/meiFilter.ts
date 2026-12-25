@@ -86,9 +86,16 @@ export function filterMei(mei: string, keepStaves: number[] | null, keepVerses: 
 }
 
 /** A little more room around the hyphen between the syllables of a word (a no-break space on
- *  each side), so that the layout keeps them apart: in a narrow line they would touch. */
+ *  each side), so that the layout keeps them apart: in a narrow line they would touch. And a
+ *  syllable held over several notes inside a word is followed by hyphens up to the next one
+ *  (« son - - nez », as printed), not by the line that ends a word (« son___ nez »: MusicXML's
+ *  `extend` on a syllable that begins or continues a word, read by Verovio as `con="u"`). */
 export function airySyllables(mei: string): string {
   return mei.replace(/<syl\b([^>]*)>([^<]*)<\/syl>/g, (all, attrs: string, text: string) => {
+    if (/wordpos="[im]"/.test(attrs) && /con="u"/.test(attrs)) {
+      attrs = attrs.replace('con="u"', 'con="d"');
+      all = `<syl${attrs}>${text}</syl>`;
+    }
     if (!text.trim()) return all;
     const before = /wordpos="[mt]"/.test(attrs) ? '\u00a0' : '';
     const after = /con="d"/.test(attrs) ? '\u00a0' : '';

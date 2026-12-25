@@ -17,7 +17,11 @@ class FakeEngine {
     engines.push(this);
   }
   setScore() {}
+  after() {
+    return () => {}; // (the breath's end on the audio clock: the page timer does it here)
+  }
   setClicks() {}
+  setGuides() {}
   setVolume() {}
   setMix() {}
   setInstrument() {}

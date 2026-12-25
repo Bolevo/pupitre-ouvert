@@ -234,6 +234,13 @@ def report(work: str, show_words: bool) -> None:
             continue
         ms, notes = mv["measures"], mv["notes"]
         mx = musicxml_facts(sdir / ym["file"])
+        # its beginning shown as a movement of its own (work.yaml `intro`): the facts below are
+        # those of the rest; the MusicXML ones are those of the whole file
+        head = in_pack.get((ym.get("intro") or {}).get("id"))
+        if head:
+            hm = head["measures"]
+            print(f"  introduction à part : {head['id']} · {head['title']}, {len(hm)} mesures (n° {hm[0]['n']} à {hm[-1]['n']}), "
+                  f"durée (pack) {fmt_ms(head['durationMs'])}")
         print(f"  mesures : {len(ms)} (n° {ms[0]['n']} à {ms[-1]['n']}) ; durée (pack) {fmt_ms(mv['durationMs'])}")
         printed = PRINTED_TEMPO.get((work, mid))
         if printed:

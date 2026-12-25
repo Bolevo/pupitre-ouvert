@@ -116,7 +116,7 @@ const shots = {
     await p.keyboard.press('Escape');
     // « Enregistrer ma voix » switched on: its panel under the bar
     await p.locator('.tracks-toggle').click();
-    await p.locator('.tracks-rec').click();
+    await p.locator('.tracks-rec:not(.tracks-guides)').click();
     await p.locator('.tracks-toggle').click();
     await p.waitForTimeout(500);
     await p.screenshot({ path: `${out}/rec.png` });

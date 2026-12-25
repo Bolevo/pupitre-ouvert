@@ -105,6 +105,7 @@
           <li><a href="#settings">Advanced settings</a></li>
           <li><a href="#tempo">Tempo</a></li>
           <li><a href="#metronome">Metronome, end</a></li>
+          <li><a href="#cues">Entry cues</a></li>
           <li><a href="#text">Learn the text</a></li>
           <li><a href="#record">Record my voice</a></li>
           <li><a href="#headphones">Headphones</a></li>
@@ -155,7 +156,7 @@
                 </p>
                 <p>
                   At the bottom, the <b>line of my voice</b> shows your part alone, large, with the text. It scrolls under a fixed mark and
-                  the note being sung lights up in orange. This line, and the music you hear, come from a digital transcription of the score
+                  the note being sung lights up in orange, and its syllable too, for as long as it is held. This line, and the music you hear, come from a digital transcription of the score
                   (in MusicXML format): a wrong note may have slipped in. When in doubt, the paper score is right (see
                   <a href="#correct">Correcting a score</a>).
                 </p>
@@ -267,7 +268,8 @@
               <h4>Get the archive of your score</h4>
               <p>
                 The archive brings together the scanned pages of your score and their transcription. An artificial intelligence that can
-                run code (Claude, ChatGPT…) can make it from your PDF or your photos, following the method published with Pupitre Ouvert.
+                run code (Claude, ChatGPT…) can make it from your PDF or your photos. Take its <b>most powerful</b> model, with <b>high thinking effort</b>: fast
+                models give many more wrong notes.
               </p>
               <p><a class="open-app" href="./create.html">Make the archive of my score</a></p>
             </div>
@@ -343,7 +345,7 @@
             <figure class="map-figure">
               <div class="phone pinned">
                 <img src="./src/aide/img/en/hero.webp" width="360" height="780" alt="The screen of Pupitre Ouvert on a phone, its areas marked with letters" loading="lazy" />
-                <span class="pin" style="left: 36.4%; top: 1%">A</span>
+                <span class="pin" style="left: 55.3%; top: 1%">A</span>
                 <span class="pin" style="left: 96%; top: 1%">B</span>
                 <span class="pin" style="left: 13.9%; top: 7%">C</span>
                 <span class="pin" style="left: 57%; top: 7.3%">D</span>
@@ -380,7 +382,8 @@
           </figure>
           <p class="tip">
             Phone turned on its side: the bottom bar offers <b>Line</b>, <b>Page</b> or <b>Both</b>, to show the line of my voice alone, the
-            page alone, or the two side by side.
+            page alone, or the two side by side. In the Line view, with the music stopped, slide the line to a bar: playing starts again from
+            there. “Next bar” moves on by one bar, to follow a rehearsal.
           </p>
         </section>
 
@@ -441,6 +444,7 @@
                 <li><b>The instrument</b> of each voice (see below).</li>
                 <li><b>Hear all</b> removes the solos and mutes; <b>Default settings</b> also resets the instruments, the volumes, the tempo and the display.</li>
                 <li><b>A A A</b>: the size of the bottom line. <b>Lyrics</b>: which text to show, when the work has several.</li>
+                <li>Two features are turned on here, off at first: <a href="#cues">Entry cues</a> and <a href="#record">Record my voice</a>.</li>
                 <li><b>Français / English</b>: the language of the app.</li>
                 <li>On a phone, this is also where the <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-help" /></svg>Help</span> is.</li>
               </ul>
@@ -481,10 +485,65 @@
           <div class="ref-body">
             <ul class="facts">
               <li><span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-metronome" /></svg>Metronome</span> (at the top): the button turns it on or off. The arrow <span class="ctl icon-only" role="img" aria-label="Arrow"><svg class="ic" aria-hidden="true"><use href="#i-chevron" /></svg></span> chooses what it beats: the beats of the bar, the first beat only, half notes, quarter notes or eighth notes.</li>
-              <li><b>At the end of the movement</b>: <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-stop" /></svg>Stop</span>, <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-loop" /></svg>Loop</span> (play it again from the start) or <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-next" /></svg>Go on</span> (move to the next one). On a phone, these are the three icons; a bubble confirms the choice.</li>
+              <li><b>At the end of the movement</b>: <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-stop" /></svg>Stop</span>, <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-loop" /></svg>Loop</span> (play it again from the start) or <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-end-next" /></svg>Go on</span> (move to the next one). The button shows the choice made; touch it to change it.</li>
             </ul>
             <figure class="shot">
-              <img class="crop" src="./src/aide/img/en/metro.webp" width="526" height="315" alt="The metronome’s menu open, next to the buttons Stop, Loop, Go on" loading="lazy" />
+              <img class="crop" src="./src/aide/img/en/metro.webp" width="356" height="294" alt="The metronome’s menu open, next to the button of the end of the movement" loading="lazy" />
+            </figure>
+          </div>
+        </section>
+
+        <section id="cues" class="block ref">
+          <h3>Entry cues</h3>
+          <div class="ref-body">
+            <div>
+              <p>
+                After a rest, how do you come back in on the right note? Very often, another voice or the piano gives it just before. Pupitre
+                Ouvert can show you where to listen for it. Turn it on in the <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-mixer" /></svg>Settings</span>: “Entry cues”.
+              </p>
+              <ul class="facts">
+                <li><b>On the line of your voice</b>: a small green note, at the height of the note you are about to sing, where it is heard. With it, <b>who gives it</b> (Soprano, Bass, Piano…) and, if the real note is higher or lower than yours, <b>by how much</b>: “+1 octave”, “−2 octaves”.</li>
+                <li><b>On the page</b>: a green arrow <span class="guide-arrow-ic" role="img" aria-label="downwards">↓</span> above the real note, in the staff of the voice that gives it.</li>
+                <li><b>By ear</b>: your voice plays that note too, <b>at its real pitch</b>, with your instrument and your volume, for <b>one beat at most</b>. With <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-solo" /></svg>Alone</span>, it is all you hear in your rest; with <span class="ctl"><svg class="ic" aria-hidden="true"><use href="#i-speaker-off" /></svg>Mute</span>, it is silent. The other voice still sings it, as usual.</li>
+                <li><b>When?</b> Before an entry that follows at least one whole bar of rest. If you come back in on the very note you have just left: only after three bars of rest.</li>
+                <li>The cue is looked for in the bar of your entry and the one before. So as not to be taken for your own notes, it never sounds in the half beat after your last note, nor in the one before your entry. If nobody else has that note, or only in passing, nothing is shown.</li>
+              </ul>
+              <p class="tip">The point is to learn to find that note in the others, and in the end to do without: the score and the sound of the other voices do not change.</p>
+            </div>
+            <figure class="shot phone-crop-fig">
+              <svg class="crop guide-fig" viewBox="0 0 360 150" role="img" aria-label="The line of my voice: after a rest, a small green note marked “Soprano, +1 octave”, just before the note of my entry">
+                <rect width="360" height="150" fill="#fcfbf8" />
+                <g fill="#17181b" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="12">
+                  <text x="106" y="42">13</text>
+                  <text x="258" y="42">14</text>
+                </g>
+                <path d="M0 56H360M0 66H360M0 76H360M0 86H360M0 96H360" stroke="#17181b" stroke-width="1" />
+                <path d="M110 56V96M262 56V96" stroke="#17181b" stroke-width="1.5" />
+                <rect x="46" y="66" width="17" height="5.5" fill="#17181b" />
+                <rect x="128" y="70.5" width="17" height="5.5" fill="#17181b" />
+                <g fill="#0a7f6a" stroke="#0a7f6a">
+                  <ellipse cx="180" cy="81" rx="5.8" ry="4.3" transform="rotate(-20 180 81)" stroke="none" />
+                  <path d="M185.3 79.5V55" stroke-width="1.3" fill="none" />
+                  <g stroke="none" font-family="'Atkinson Hyperlegible', system-ui, sans-serif" text-anchor="middle">
+                    <text x="180" y="121" font-size="13" font-weight="700">Soprano</text>
+                    <text x="180" y="135" font-size="11.5">+1 octave</text>
+                  </g>
+                </g>
+                <g fill="#17181b" stroke="#17181b">
+                  <ellipse cx="228" cy="81" rx="6.4" ry="4.8" transform="rotate(-20 228 81)" stroke="none" />
+                  <path d="M233.9 79.5V51" stroke-width="1.3" fill="none" />
+                  <ellipse cx="288" cy="76" rx="6.4" ry="4.8" transform="rotate(-20 288 76)" stroke="none" />
+                  <path d="M282.1 77.5V106" stroke-width="1.3" fill="none" />
+                  <ellipse cx="330" cy="86" rx="6.4" ry="4.8" transform="rotate(-20 330 86)" stroke="none" />
+                  <path d="M335.9 84.5V56" stroke-width="1.3" fill="none" />
+                  <g stroke="none" font-family="Georgia, 'Times New Roman', serif" font-size="15" text-anchor="middle">
+                    <text x="228" y="128">Glo -</text>
+                    <text x="288" y="128">ri -</text>
+                    <text x="330" y="128">a</text>
+                  </g>
+                </g>
+              </svg>
+              <figcaption>In my rest, the note of my entry: the sopranos sing it an octave higher, one beat before me.</figcaption>
             </figure>
           </div>
         </section>
@@ -540,6 +599,7 @@
           <ul class="facts">
             <li>The <b>play / pause</b> button of the headphones (wired or Bluetooth) stops and restarts Pupitre Ouvert, like a music app.</li>
             <li>“Next” and “previous” (often a double or triple press): next movement, start of the movement.</li>
+            <li>Phone locked: the music goes on, from one movement to the next too. A call stops it; it starts again by itself afterwards.</li>
             <li>The notification and the locked screen show the movement and a progress bar; dragging it moves the music.</li>
             <li>The screen stays on during the rehearsal.</li>
             <li>On an iPhone, Pupitre Ouvert sounds even when the switch is on “silent”.</li>
@@ -590,6 +650,14 @@
           <details>
             <summary>How do I follow another voice, or the piano?</summary>
             <p>Touch the name of the voice followed at the top of the bottom line, or the <span class="ctl icon-only" role="img" aria-label="The eye"><svg class="ic" aria-hidden="true"><use href="#i-eye" /></svg></span> of another voice, in the Settings.</p>
+          </details>
+          <details>
+            <summary>Soprano 1 or Soprano 2?</summary>
+            <p>When a work divides a section (two notes at the same time), the list of voices offers it in two: 1 sings the upper note, 2 the lower one. The other half’s note stays visible in the line, faded, and is sung with the choir. An archive made before December 2026 does not offer it: it plays as before.</p>
+          </details>
+          <details>
+            <summary>There are many wrong notes in my archive.</summary>
+            <p>It is often the sign of an AI that was too fast. Have the archive proofread by a more powerful model, with high thinking: the sentence to give it is at the end of <a href="./create.html#you">Make the archive of my score</a>.</p>
           </details>
           <details>
             <summary>I have changed too many settings.</summary>

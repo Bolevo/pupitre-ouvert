@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest';
-import { followPart, hasEngine, migratePrefs, mixFor, myModeOf, myPart, prefs, setMyMode, setTrack, trackOf, work, type Track } from '../src/state';
+import { dividedParts, followPart, HALF_LEVEL, hasEngine, migratePrefs, mixFor, myHalf, myModeOf, myPart, prefs, voiceName, setMyMode, setTrack, trackOf, work, type Track } from '../src/state';
+import { OTHER_HALF } from '../src/audio/plan';
 import type { LoadedPack, Movement, Part } from '../src/pack/types';
 
 const part = (id: string, kind: Part['kind'] = 'voice'): Part => ({ id, name: id, sourceName: id, kind, staves: [1] });
@@ -175,5 +176,58 @@ describe('followPart', () => {
     followPart('B');
     expect(prefs.value.part).toBe('B');
     expect(prefs.value.tracks).toEqual({});
+  });
+});
+
+describe('the halves of a divided section (17/12/2026)', () => {
+  const split = {
+    ...mv,
+    notes: [
+      { id: 's1', part: 'S', m: 0, t: 0, d: 500, midi: 76, div: 1 },
+      { id: 's2', part: 'S', m: 0, t: 0, d: 500, midi: 72, div: 2 },
+      { id: 't1', part: 'T', m: 0, t: 0, d: 500, midi: 60 },
+    ],
+  } as unknown as Movement;
+  function load(prefsRaw: object = {}) {
+    prefs.value = migratePrefs(prefsRaw);
+    work.value = { pack: { version: 1, id: 'w', title: 'W', composer: 'C', movements: [split] }, source: 'builtin', getFile: async () => '', url: () => '' } as LoadedPack;
+  }
+  it('a section the work divides: a choice made before is its first half', () => {
+    load({ part: 'S' });
+    expect([...dividedParts.value]).toEqual(['S']);
+    expect(myHalf.value).toBe(1);
+    expect(voiceName(P.S, myHalf.value)).toBe('S 1'); // (the test's parts are named by their id)
+    followPart('T');
+    expect(myHalf.value).toBe(null); // the tenors sing whole: no half
+    expect(voiceName(P.T, myHalf.value)).toBe('T');
+  });
+  it('the half is kept for its section, the track settings stay', () => {
+    load({ part: 'T', tracks: { S: { vol: 0.4, inst: 'aahs', mute: false, solo: false } } });
+    followPart('S', 2);
+    expect(prefs.value.halves).toEqual({ S: 2 });
+    expect(myHalf.value).toBe(2);
+    const after = { ...prefs.value.tracks };
+    followPart('S', 1); // the other half of the same section: nothing else changes
+    expect(myHalf.value).toBe(1);
+    expect(prefs.value.tracks).toEqual(after);
+    followPart('S', 2);
+    followPart('T');
+    followPart('S'); // back to the sopranos: the half chosen last
+    expect(myHalf.value).toBe(2);
+  });
+  it('the other half is heard as one more voice, a little below the others, with no setting of its own', () => {
+    load({ part: 'S' });
+    const mix = mixFor(split, { A: { vol: 0.5 } });
+    expect(mix[`S${OTHER_HALF}`].vol).toBeCloseTo(HALF_LEVEL * (0.5 + 0.65 + 0.65) / 3, 6);
+    expect(mix[`S${OTHER_HALF}`]).toMatchObject({ mute: false, solo: false });
+    expect(Object.keys(mix).filter((k) => k.endsWith(OTHER_HALF))).toEqual([`S${OTHER_HALF}`]);
+    // every other voice muted (my voice with the piano): the other half too
+    expect(mixFor(split, { A: { mute: true }, T: { mute: true }, B: { mute: true } })[`S${OTHER_HALF}`].mute).toBe(true);
+    expect(mixFor(split, { A: { mute: true }, T: { mute: true } })[`S${OTHER_HALF}`].mute).toBe(false);
+  });
+  it('saved halves are checked', () => {
+    expect(migratePrefs({ halves: { S: 2, A: 3, B: '1' } }).halves).toEqual({ S: 2 });
+    expect(migratePrefs({ halves: 'x' }).halves).toBe(undefined);
+    expect(migratePrefs({}).halves).toBe(undefined);
   });
 });

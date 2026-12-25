@@ -9,6 +9,10 @@
   --ink-soft: #5d6068;
   --mark: 255, 196, 61; /* highlighter */
   --mark-ink: #b26b00;
+  /* the note and the syllable being sung in the line of my voice: a little brighter than
+     --mark-ink, which was hard to tell from black on thin syllables (asked on 19/12/2026) */
+  --sing-ink: #d27400;
+  --guide: #0a7f6a; /* « Repères d'entrée »: the guide notes and the arrows that point at them */
   --font: "Atkinson Hyperlegible", system-ui, "Segoe UI", sans-serif;
   color-scheme: dark;
   /* The parts of the screen the system keeps (status bar or Dynamic Island, home indicator,
@@ -189,45 +193,51 @@ button:disabled {
   color: #6b6e75;
   font-weight: 400;
 }
-/* end of a movement: stop / loop / go on (far right on a wide screen, beside the work on a phone) */
+/* end of a movement: stop / loop / go on (far right on a wide screen, beside the work on a phone):
+   one button, the mode chosen (its icon, its name on a wide screen) and an arrow; its menu */
 .end-mode {
   order: 2;
-  margin-left: 0;
   flex: none;
+  position: relative;
   display: inline-flex;
-  border: 1px solid var(--stand-3);
-  border-radius: 10px;
-  overflow: hidden;
   height: 36px;
 }
-.end-mode button {
+.end-mode-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border: 0;
-  border-left: 1px solid var(--stand-3);
+  height: 100%;
+  border: 1px solid var(--stand-3);
+  border-radius: 10px;
   background: var(--stand-2);
-  color: var(--chrome-soft);
-  padding: 0 10px;
+  color: var(--chrome-text);
+  padding: 0 7px 0 10px;
   font-size: 13px;
-}
-.end-mode button:first-child {
-  border-left: 0;
-}
-.end-mode button.on {
-  background: var(--paper);
-  color: var(--ink);
   font-weight: 700;
 }
-.end-mode {
-  position: relative;
-  overflow: visible;
+.end-mode-btn[aria-expanded='true'] {
+  background: var(--stand-3);
 }
-.end-mode button:first-child {
-  border-radius: 9px 0 0 9px;
+.end-mode-btn > svg:last-child {
+  color: var(--chrome-soft);
 }
-.end-mode button:last-of-type {
-  border-radius: 0 9px 9px 0;
+.end-menu {
+  right: 0;
+  min-width: 250px;
+}
+.end-menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+.end-menu button > span {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.end-menu small {
+  font-size: 13px;
 }
 .end-hint {
   display: none;
@@ -358,6 +368,25 @@ button:disabled {
   border-radius: 4px;
   white-space: nowrap;
 }
+/* « Repères d'entrée »: an arrow whose tip stands just above the real note of a guide, in the staff
+   of the part that has it (PageView › arrowsFor); a light edge keeps it readable over the print */
+.guide-arrow {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  overflow: visible;
+}
+.guide-arrow path {
+  fill: none;
+  stroke: var(--guide);
+  stroke-width: 3.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.guide-arrow .ga-halo {
+  stroke: var(--paper);
+  stroke-width: 7.5;
+}
 .lit {
   position: absolute;
   left: 0;
@@ -375,7 +404,8 @@ button:disabled {
   background: rgba(var(--mark), 0.14);
 }
 /* the followed voice inside the current measure: another colour, easy to find on the page */
-.lit-voice {
+.lit-voice,
+.lit-voice2 {
   position: absolute;
   left: 0;
   top: 0;
@@ -446,19 +476,225 @@ button:disabled {
      thousands of drawing operations, is not built again when a note lights up */
   will-change: transform;
 }
+/* « Repères d'entrée » (laneGuides.ts): small drawings laid over the line, in its own layer (they
+   never change while it plays); my rest standing where one is drawn is hidden meanwhile */
+.lane-guides {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+.lane-guides svg {
+  overflow: visible;
+}
+.lane-guides .lg-note ellipse {
+  fill: var(--guide);
+}
+.lane-guides .lg-note line {
+  stroke: var(--guide);
+  stroke-width: 1.3px;
+}
+.lane .lane-guides text {
+  font-family: var(--font);
+  fill: var(--guide);
+}
+.lane-guides .lg-from {
+  font-weight: 700;
+}
+.lane .under-guide {
+  visibility: hidden;
+}
 .lane-hi *,
 .lane g.note.on,
-.lane g.note.on * {
-  fill: var(--mark-ink);
-  stroke: var(--mark-ink);
+.lane g.note.on *,
+.lane g.verse.on,
+.lane g.verse.on * {
+  fill: var(--sing-ink);
+  stroke: var(--sing-ink);
 }
+/* a note pressed, and the syllable it is sung on (Lane.tsx › startHold) */
 .lane g.note.held,
-.lane g.note.held * {
+.lane g.note.held *,
+.lane g.verse.held,
+.lane g.verse.held * {
   fill: #1f5bd6;
   stroke: #1f5bd6;
 }
 .lane g.note {
   cursor: pointer;
+}
+/* ---------- the line as the score of a rehearsal (LaneTools.tsx) ----------
+   A screen lying down showing the line alone (below, « phone turned sideways »): while the music
+   is stopped, the page navigator, a scrollbar and « Mesure suivante » at the bottom of the line;
+   the page turns marked on the line. Nowhere else. */
+.lane-tools,
+.lane-turns {
+  display: none;
+}
+.lane-turns {
+  position: absolute; /* in the line's drawing: it moves with it */
+  left: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+/* « p. 42 » at the left of the barline where that page starts, as high as the measure numbers or
+   above the notes it would cover (Lane.tsx: its right edge and top; LaneTools.tsx › clearOfInk) */
+.lt-mark {
+  position: absolute;
+  transform: translateX(-100%);
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px rgba(93, 96, 104, 0.5);
+  color: var(--ink-soft);
+  font: 700 12px/17px var(--font);
+  white-space: nowrap;
+}
+/* the navigator, the scrollbar and the button sit on the bottom of the line: the navigator over
+   the music already sung (left of the playhead), the button over the far end, the bar between */
+.lane-tools {
+  position: absolute;
+  left: 8px;
+  right: 10px;
+  bottom: 12px;
+  z-index: 3;
+  align-items: flex-end;
+  gap: 14px;
+  pointer-events: none;
+}
+.lane-tools > * {
+  pointer-events: auto;
+}
+.lt-nav-box {
+  position: relative;
+  flex: none;
+}
+/* « Aller à » opens beside the navigator, its bottom on the navigator's: above it, it left the
+   line's place on a low screen (a phone lying down in a browser tab) */
+.lt-nav-box > .goto {
+  position: absolute;
+  left: calc(100% + 8px);
+  bottom: 0;
+  margin: 0;
+}
+.lt-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(42, 44, 49, 0.9);
+  box-shadow: 0 2px 10px #00000055;
+  white-space: nowrap;
+}
+.lt-turn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--chrome-text);
+  padding: 0;
+}
+.lt-turn:disabled {
+  opacity: 0.35;
+}
+.lt-where {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  height: 38px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--chrome-soft);
+  font-size: 14px;
+  line-height: 38px;
+  font-variant-numeric: tabular-nums;
+}
+.lt-where[aria-expanded="true"] {
+  background: var(--stand-3);
+  color: var(--chrome-text);
+}
+.lt-page,
+.lt-n {
+  color: var(--chrome-text);
+  font-weight: 700;
+}
+.lt-bar {
+  flex: 1 1 0;
+  min-width: 40px;
+  height: 44px; /* the height a finger needs; the bar drawn in it is thin */
+  display: flex;
+  align-items: center;
+  margin-right: 12px; /* the button stands further off */
+  touch-action: none;
+  cursor: pointer;
+}
+.lt-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(42, 44, 49, 0.2);
+}
+.lt-tick {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: rgba(42, 44, 49, 0.45);
+}
+.lt-thumb {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: 0;
+  width: 24px;
+  border-radius: 999px;
+  background: rgba(42, 44, 49, 0.85);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.lt-next {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 58px;
+  padding: 0 18px 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--stand);
+  color: var(--chrome-text);
+  font: inherit;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.15;
+  text-align: left;
+  box-shadow: 0 2px 10px #00000055;
+  touch-action: manipulation;
+}
+.lt-next svg {
+  color: rgb(var(--mark));
+}
+.lt-next:active:not(:disabled) {
+  background: var(--stand-3);
+}
+.lt-next:disabled {
+  opacity: 0.4;
+}
+/* little room under the drawing (a low screen, a large line): no scrollbar, which would lie over
+   the music at the playhead; the navigator and the button keep the music already sung and the
+   far end (Lane.tsx › fitTools) */
+.lane.tools-tight .lt-bar {
+  visibility: hidden;
 }
 .playhead {
   position: absolute;
@@ -479,6 +715,14 @@ button:disabled {
   border-radius: 8px;
   pointer-events: none;
   white-space: nowrap;
+}
+/* a chord: one name per line, the highest on top (as on the staff) */
+.bubble.chord {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
+  transform: translate(-50%, calc(-100% - 6px));
 }
 .lane-status {
   position: absolute;
@@ -608,13 +852,17 @@ button:disabled {
     left: 50%;
     transform: translateX(-50%);
   }
-  .end-mode button {
+  .end-mode-btn {
     min-width: 40px;
-    justify-content: center;
-    padding: 0 10px;
+    padding: 0 6px 0 9px;
   }
-  .end-mode button span {
+  .end-mode-btn > span {
     display: none;
+  }
+  .end-menu {
+    right: 0;
+    left: auto;
+    transform: none;
   }
   .end-hint {
     display: block;
@@ -640,7 +888,8 @@ button:disabled {
 }
 @media (prefers-reduced-motion: reduce) {
   .lit,
-  .lit-voice {
+  .lit-voice,
+  .lit-voice2 {
     transition: none;
   }
 }
@@ -994,6 +1243,13 @@ select {
   gap: 10px;
   pointer-events: none;
   z-index: 2;
+}
+/* the notes drawn on my line that I do not sing: the other half's, the other part's on a shared
+   staff (Lane.tsx › fadeNotMine); their words stay readable */
+.lane-svg g.note.not-mine > :not(.verse),
+.lane-svg g.beam.not-mine-beam > polygon,
+.lane-svg .not-mine-ledger {
+  opacity: 0.32;
 }
 .lane-voice {
   display: inline-flex;
@@ -2084,6 +2340,7 @@ button.lane-voice > svg:last-child {
   }
   .lane-scroll {
     max-height: 100%;
+    height: 100%; /* the line's whole place takes the touches: a swipe below the staff moves it too */
   }
   /* the menu of the voices opens downwards: the line is at the top of the screen here, and
      opening upwards (as over the pages of a phone held upright) it left the screen */
@@ -2680,6 +2937,11 @@ button.lane-voice > svg:last-child {
   background: #fff;
   transform: translateX(12px);
 }
+/* « Repères d'entrée »: the same switch, in the colour of the guide notes */
+.tracks-guides.on .sw {
+  background: #109a80;
+  border-color: #109a80;
+}
 
 .transport:has(+ .rec) {
   padding-bottom: 8px; /* the panel below takes the bottom inset */
@@ -3089,6 +3351,26 @@ button.lane-voice > svg:last-child {
     border-left: 1px solid #00000055;
     position: relative;
     z-index: 4; /* over the recording panel, below */
+  }
+  /* the line as the score of a rehearsal (LaneTools.tsx): its tools while the music is stopped,
+     the page turns on the line */
+  .app.side-line:not(.fiche-open) > .deck:not(.tracks-open) .lane-tools {
+    display: flex;
+  }
+  .app.side-line:not(.fiche-open) > .deck .lane.lane-stopped .lane-turns {
+    display: block;
+  }
+  /* narrow phones: the navigator stays left of the playhead (« p. 263 · 7 ») */
+  @media (max-width: 699px) {
+    .lt-mes {
+      display: none;
+    }
+    .lt-turn {
+      width: 34px;
+    }
+    .lt-where {
+      padding: 0 6px;
+    }
   }
 
   /* the page alone, across the screen (PageView: fitted to the width, it scrolls) */

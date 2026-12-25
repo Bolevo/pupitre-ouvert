@@ -42,6 +42,14 @@ def _safe(name: str) -> bool:
     return bool(name) and not p.is_absolute() and ".." not in p.parts and ":" not in name and "\\" not in name
 
 
+def _listed(pages_json: bytes | None) -> set[str] | None:
+    """The images named by a folder's pages/pages.json (None: it has none, or not one that reads)."""
+    try:
+        return {str(pg["img"]) for pg in json.loads(pages_json.decode("utf-8"))} if pages_json else None
+    except (ValueError, TypeError, KeyError, UnicodeDecodeError):
+        return None
+
+
 def restore(files: dict[str, bytes], dest: Path) -> list[str]:
     """Writes the work folder `dest` from the files of an archive; -> the files written."""
     pack = json.loads(files["pack.json"].decode("utf-8"))
@@ -49,10 +57,15 @@ def restore(files: dict[str, bytes], dest: Path) -> list[str]:
     for name, data in files.items():
         if name.startswith(SOURCE) and _safe(name[len(SOURCE):]):
             out[name[len(SOURCE):]] = data
-    for pg in pack.get("pages") or []:                       # the pages of the app are the pages of the folder
+    # the pages of the app are the pages of the folder; those of a movement sung in another order
+    # than printed (marked, once per pass) are not: the archive has the printed ones in source/
+    listed = _listed(out.get("pages/pages.json"))
+    for pg in pack.get("pages") or []:
         img = pg.get("img")
         if isinstance(img, str) and img in files and _safe(img):
-            out["pages/" + PurePosixPath(img).name] = files[img]
+            name = PurePosixPath(img).name
+            if listed is None or name in listed:
+                out.setdefault("pages/" + name, files[img])
     fiche = pack.get("fiche")
     if isinstance(fiche, str) and fiche in files:
         out["fiche.md"] = files[fiche]

@@ -26,7 +26,8 @@ existante : `python pipeline/reopen.py <archive>.zip`, puis « Corriger une arch
 - L'archive est la seule source de vérité de l'app ; elle ne lit jamais de MusicXML.
   Changer le contrat (`app/src/pack/types.ts`) se fait de façon compatible (version 1.x) et dans
   les trois lieux : `pipeline/build_pack.py`, `pipeline/check_pack.py` + `app/src/pack/validate.ts`,
-  `docs/ARCHIVE.md`.
+  `docs/ARCHIVE.md`. Les personnes ont déjà des archives, des enregistrements et des réglages sur leurs
+  appareils : ils doivent continuer de s'ouvrir tels quels (`docs/ARCHITECTURE.md`).
 - Interface en français, et en anglais au choix : tout texte montré passe par `tt('…')`
   (`app/src/i18n.ts`) et reçoit sa traduction dans `app/src/i18n-en.ts` ; les pages `aide.html` /
   `help.html` et `docs/CREER.md` / `docs/CREATE.md` se tiennent à jour ensemble. Code,

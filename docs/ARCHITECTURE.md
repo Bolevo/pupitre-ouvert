@@ -34,13 +34,24 @@ partition numérisée ──► scores/<oeuvre>/ ──► packs/<oeuvre>.zip �
 | `src/state.ts` | l'état (signaux Preact) : œuvre, mouvement, voix suivie, pistes, lecture, réglages gardés |
 | `src/audio/` | le moteur : une horloge (`AudioContext`), une piste par partie (`engine.ts`), ce qu'il faut jouer et quand (`plan.ts`, pur et testé), instruments échantillonnés (`sfont.ts`, `instruments.ts`), nom des notes (`solfege.ts`), métronome, enregistrement de sa voix (`recorder.ts`, `take.ts`) |
 | `src/score/` | la ligne de la voix : Verovio (WebAssembly) dans un worker (`verovio.worker.ts`, `renderer.ts`) dessine la seule portée suivie, tirée du MEI (`meiFilter.ts`) |
-| `src/ui/` | l'écran : pages et cases des mesures (`PageView.tsx`), ligne (`Lane.tsx`), barres (`Bars.tsx`), « Mes partitions » (`Library.tsx`), « Copier où j'en suis » (`Where.tsx`, `score/where.ts`), pistes (`Tracks.tsx`), fiche et apprentissage du texte (`Fiche.tsx`, `Memo.tsx`), enregistrement (`Rec.tsx`) |
+| `src/ui/` | l'écran : pages et cases des mesures (`PageView.tsx`), ligne (`Lane.tsx` ; téléphone couché, musique arrêtée : `LaneTools.tsx` ; temps ↔ place : `lineMap.ts` ; syllabe chantée : `syllables.ts`), « Repères d’entrée » (`score/guides.ts` la règle, `laneGuides.ts` sur la ligne, `score/guideSpot.ts` et `arrowRoom.ts` sur la page), barres (`Bars.tsx`), « Mes partitions » (`Library.tsx`), « Copier où j'en suis » (`Where.tsx`, `score/where.ts`), pistes (`Tracks.tsx`), fiche et apprentissage du texte (`Fiche.tsx`, `Memo.tsx`), enregistrement (`Rec.tsx`) |
 | `src/memo/` | « Apprendre le texte » : le texte de la fiche (`text.ts`), l'exercice (`drill.ts`), la progression (`store.ts`) |
 | `src/site.ts` | le nom de l'app et le préfixe de tout ce qu'elle garde dans le navigateur |
 | `src/i18n.ts`, `src/i18n-en.ts` | la langue : `tt('Texte en français')` rend le texte dans la langue choisie ; la table anglaise a le texte français pour clé (`tests/i18n.test.ts` vérifie qu'aucun texte n'y manque) |
 | `aide.html`, `creer.html` | l'aide, et la page « Créer l'archive » (rendue de `docs/CREER.md` au build : `vite-creer.ts`) |
 | `help.html`, `create.html` | les mêmes en anglais (`docs/CREATE.md`) : à tenir à jour ensemble |
 | `public/sf`, `public/audio` | les sons (voir `NOTICE.md`) |
+
+**Ce que les appareils gardent reste valable.** Une archive importée, un enregistrement, un réglage
+d'une version précédente s'ouvrent dans la suivante sans conversion ni nouvel import : un champ ajouté à
+l'archive est facultatif, son absence veut dire « comme avant » (`div`, `head`, `app`, `defaultMovement`),
+et le contrôle à l'import n'est jamais durci pour ce qui passait. Après une mise en ligne, l'ancienne page
+encore ouverte reçoit déjà les nouveaux workers (`workers/*.js`, adresse fixe) : leurs messages restent
+compatibles. `app/e2e/practice.spec.ts` rejoue une archive, un enregistrement et des réglages d'avant.
+
+**Le son s'ouvre au premier son**, pas à l'ouverture de l'app ; il est aussi planifié depuis l'horloge
+audio (`engine.ts › heartbeat`), pour qu'un téléphone verrouillé n'arrête pas la musique, et reprend seul
+après un appel (`mediaKeys.ts`, `state.ts › systemPaused`).
 
 Les temps sont en millisecondes au tempo écrit ; le tempo choisi par le chanteur n'est qu'un
 facteur du moteur. Les positions dans la page viennent de `pages[].measures` (cases) et la
@@ -52,13 +63,16 @@ position dans la mesure est interpolée.
   minutage ; le reste est du calcul : parties, mesures, notes, tempos, clés).
 - `publish.py` : construit, zippe, contrôle ; sans argument, installe aussi les œuvres de
   `scores/` comme œuvres livrées avec l'app (`app/public/packs/`).
+  Pupitres divisés en deux moitiés (`mark_halves`), portée partagée, début mis à part
+  (`musicxml_slice.py`), ordre chanté (`order.py`, pages rechantées : `pass_pages.py`).
+- `proofread.py` : ce qui reste à relire, page par page ; `publish.py` le dit avec son verdict (`REVIEW`).
 - `check_pack.py` : le contrôle d'une archive (mêmes règles que `app/src/pack/validate.ts`, et davantage).
 - `reopen.py` : une archive redevient un dossier d'œuvre (son dossier `source/`, ses pages), pour la corriger.
 - `crosscheck.py` : les notes chantées que le clavier ne double pas (des endroits à relire).
 - `cht/` : le format texte de transcription (`parse.py`), ses contrôles (`check.py` : ce qui se
   compte ; `heads.py` : les têtes de note de la page à la hauteur écrite), sa gravure sous la
   page, portée par portée et barres alignées, pour la relecture (`render.py`), sa compilation en
-  MusicXML (`compile.py`, music21), `measures.tsv` (`measures.py`).
+  MusicXML (`compile.py`, music21), la comparaison de deux lectures (`audit.py`), `measures.tsv` (`measures.py`).
 
 ## Les outils d'image (`tools/`)
 
